@@ -180,7 +180,7 @@
 ## P17 文档与回归
 
 - [ ] `README.md`/`README.en.md`：新增「与 dsh-desktop 联用」章节（启动顺序、`DSH_AGENT_URL`、鉴权、能力边界）、完整配置表、路线图合并 0.2.3
-- [ ] `docs/0.2.3/`：补 `release-notes-v0.2.3.md`（含英文版）与 `release-v0.2.3-development-notes.md`
+- [x] `docs/0.2.3/`：补 `release-notes-v0.2.3.md`（含英文版）与 `release-v0.2.3-development-notes.md`
 - [ ] `AGENTS.md`/`llms.txt`：补充兼容面约定、双契约分流、事件白名单、`/api/harness` 兜底范围、新增能力的分层约束
 - [ ] 版本号 `0.2.2` → `0.2.3`；`/health` 与 `config/effective` 同步（P16 已升 contractVersion）
 - [ ] `CHANGELOG.md` 记录本版全部变更
