@@ -119,6 +119,29 @@ pub async fn disable(
     }
 }
 
+/// `POST /api/harness/plugins/{pluginId}/reload`：单插件热重载。
+pub async fn reload(
+    State(state): State<AppState>,
+    connect: ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+    plugin_id: Result<Path<PluginId>, PathRejection>,
+) -> Response {
+    if let Some(response) = authorize_admin(&state, &headers, connect) {
+        return response;
+    }
+    let Path(plugin_id) = match plugin_id {
+        Ok(path) => path,
+        Err(rejection) => return error_response(ErrorCode::InvalidRequest, rejection.body_text()),
+    };
+    let Some(host) = state.plugins.as_ref() else {
+        return error_response(ErrorCode::Unavailable, "plugin host is not enabled");
+    };
+    match host.reload(&plugin_id).await {
+        Ok(status) => Json(envelope(to_plugin(status))).into_response(),
+        Err(error) => error_response(error.code(), error.message()),
+    }
+}
+
 /// `POST /api/harness/plugins/{pluginId}/uninstall`：本版不支持卸载。
 pub async fn uninstall() -> Response {
     error_response(

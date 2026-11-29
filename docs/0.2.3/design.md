@@ -426,6 +426,15 @@ runner 在重复调用检查后、工具查找前增加分支：`call.name == as
 - 支持单插件 `reload`：`POST /api/harness/plugins/{id}/reload` → 停用 → 重新加载清单 → 激活，不重启宿主、不影响其它插件的在途调用。
 - 重载期间该插件的新调用排队或返回 `Unavailable`（可配），在途调用等待完成（带超时）。
 
+**实现备注（P14，已落地）**
+
+- 实例池内置于 `PluginHostService`：`instances: Vec<HostInstance>`，每个实例持有独立客户端、信号量与通知消费任务；`DSH_PLUGIN_HOST_INSTANCES` 控制数量，`PluginHostService::start` 按配置拉起 N 个子进程。
+- 路由：`instance_of(plugin_id)` 用稳定哈希取模；`PluginMeta` 记录 `instance`，安装/激活/停用/工具刷新均路由到归属实例。共享 `ToolRegistry` 与 `PromptSet`，工具名前缀含插件 ID，天然避免跨实例冲突。
+- 对账：逐实例查询 `plugin.status`；已归属其它实例的插件不会被当前实例接管，保证重启后路由稳定；单个实例查询失败只告警，不影响其它实例。
+- 崩溃重启：`is_alive` 要求全部存活；`reconnect_with` 只重建已退出实例并单独重启其通知消费，其余实例在途调用不受影响；退避策略沿用 0.2.2 监督器。
+- 热重载：`reload` 先停用 → 重新读取清单/验签/权限 → 激活；工具在停用阶段注销，新调用返回工具不可用，在途调用持有原工具句柄继续执行（受 `tool_timeout` 约束）。
+- 隔离模式：`DSH_PLUGIN_CONTAINER_MODE=none|process`（默认 `process`，每实例独立子进程）；`docker` 等未实现值启动即报错，接口保留。
+
 ## 十一、插件事件流扩展
 
 - 0.2.2 插件事件只记日志；本版把插件生命周期（installed/activated/deactivated/failed）与调用（start/result）作为**新事件类型**写入 `session_event` 并扩展 SSE。

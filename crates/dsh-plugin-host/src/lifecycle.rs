@@ -69,6 +69,34 @@ pub struct InstallRequest {
     pub entrypoint: Option<String>,
 }
 
+/// 宿主隔离模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContainerMode {
+    /// 单进程（0.2.2 行为）。
+    None,
+    /// 每个实例独立子进程（默认）。
+    Process,
+}
+
+impl ContainerMode {
+    /// 从配置字符串解析。
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "none" => Some(Self::None),
+            "process" => Some(Self::Process),
+            _ => None,
+        }
+    }
+
+    /// 配置字符串。
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Process => "process",
+        }
+    }
+}
+
 /// 服务配置。
 #[derive(Debug, Clone)]
 pub struct PluginHostConfig {
@@ -80,6 +108,10 @@ pub struct PluginHostConfig {
     pub lifecycle_timeout: Duration,
     /// 单宿主在途调用上限。
     pub max_in_flight: usize,
+    /// 宿主实例数（`DSH_PLUGIN_HOST_INSTANCES`，默认 1）。
+    pub instances: usize,
+    /// 隔离模式；`process` 每个实例独立子进程。
+    pub container_mode: ContainerMode,
     /// 是否要求清单签名（无清单/无签名直接拒绝安装）。
     pub require_signature: bool,
     /// 清单验签共享密钥（`DSH_PLUGIN_VERIFY_KEYS`，逗号分隔）。
@@ -95,6 +127,8 @@ impl Default for PluginHostConfig {
             tool_timeout: Duration::from_secs(30),
             lifecycle_timeout: Duration::from_secs(10),
             max_in_flight: DEFAULT_MAX_IN_FLIGHT,
+            instances: 1,
+            container_mode: ContainerMode::Process,
             require_signature: false,
             verify_keys: Vec::new(),
             enforce_permissions: false,
@@ -109,52 +143,100 @@ struct PluginMeta {
     version: String,
     tools: Vec<String>,
     permissions: Permissions,
+    /// 归属实例序号。
+    instance: usize,
+    /// 安装来源（reload 时重读清单）。
+    source_path: PathBuf,
+}
+
+/// 插件宿主实例池中的单个实例。
+struct HostInstance {
+    /// 宿主客户端。
+    client: Arc<RwLock<PluginHostClient>>,
+    /// 实例级在途调用上限。
+    semaphore: Arc<Semaphore>,
+    /// 通知消费任务。
+    notif_task: Mutex<Option<JoinHandle<()>>>,
 }
 
 /// 插件宿主服务：生命周期、工具注册、提示词汇集。
+///
+/// 支持多实例（P14）：插件按 ID 哈希路由到固定实例，实例间状态与在途调用隔离；
+/// 工具注册表与提示词集合在服务级共享。
 pub struct PluginHostService {
-    client: Arc<RwLock<PluginHostClient>>,
+    instances: Vec<HostInstance>,
     registry: Arc<ToolRegistry>,
     prompts: Arc<PromptSet>,
     states: Mutex<HashMap<PluginId, PluginMeta>>,
     config: PluginHostConfig,
-    semaphore: Arc<Semaphore>,
-    notif_task: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl PluginHostService {
-    /// 用已启动并完成握手的客户端构造服务；会启动通知消费任务。
+    /// 用已启动并完成握手的客户端构造单实例服务；会启动通知消费任务。
     pub fn from_client(
         client: PluginHostClient,
         registry: Arc<ToolRegistry>,
         prompts: Arc<PromptSet>,
         config: PluginHostConfig,
     ) -> Self {
-        let client = Arc::new(RwLock::new(client));
         let semaphore = Arc::new(Semaphore::new(config.max_in_flight.max(1)));
+        let instances = vec![HostInstance {
+            client: Arc::new(RwLock::new(client)),
+            semaphore,
+            notif_task: Mutex::new(None),
+        }];
         let service = Self {
-            client,
+            instances,
             registry,
             prompts,
             states: Mutex::new(HashMap::new()),
             config,
-            semaphore,
-            notif_task: Mutex::new(None),
         };
-        service.spawn_notification_consumer();
+        service.spawn_all_notification_consumers();
         service
     }
 
     /// 启动宿主、握手并构造服务。
+    ///
+    /// 实例数取 `config.instances`；每个实例是独立子进程（`process` 隔离）。
     pub async fn start(
         host: &HostConfig,
         registry: Arc<ToolRegistry>,
         prompts: Arc<PromptSet>,
         config: PluginHostConfig,
     ) -> Result<Self, Error> {
-        let client = PluginHostClient::start(host).await?;
-        client.initialize().await?;
-        Ok(Self::from_client(client, registry, prompts, config))
+        let count = config.instances.max(1);
+        let mut instances: Vec<HostInstance> = Vec::with_capacity(count);
+        for _ in 0..count {
+            let client = PluginHostClient::start(host).await?;
+            if let Err(error) = client.initialize().await {
+                // 已启动的实例需要回滚，避免孤儿进程。
+                for instance in &instances {
+                    let mut client = instance.client.write().await;
+                    let _ = client.shutdown().await;
+                }
+                return Err(error);
+            }
+            instances.push(HostInstance {
+                client: Arc::new(RwLock::new(client)),
+                semaphore: Arc::new(Semaphore::new(config.max_in_flight.max(1))),
+                notif_task: Mutex::new(None),
+            });
+        }
+        let service = Self {
+            instances,
+            registry,
+            prompts,
+            states: Mutex::new(HashMap::new()),
+            config,
+        };
+        service.spawn_all_notification_consumers();
+        Ok(service)
+    }
+
+    /// 实例数量。
+    pub fn instances(&self) -> usize {
+        self.instances.len()
     }
 
     /// 提示词集合（注入模型请求用）。
@@ -167,14 +249,19 @@ impl PluginHostService {
         self.registry.clone()
     }
 
-    /// 底层客户端句柄，供 [`crate::hook::PluginHook`] 等桥接复用。
+    /// 底层客户端句柄（实例 0），供 [`crate::hook::PluginHook`] 等桥接复用。
     pub fn client(&self) -> Arc<RwLock<PluginHostClient>> {
-        self.client.clone()
+        self.instances[0].client.clone()
     }
 
-    /// 宿主进程是否存活。
+    /// 宿主进程是否全部存活。
     pub async fn is_alive(&self) -> bool {
-        self.client.read().await.is_alive()
+        for instance in &self.instances {
+            if !instance.client.read().await.is_alive() {
+                return false;
+            }
+        }
+        true
     }
 
     /// 安装插件：校验请求与 `sourcePath` 白名单后调用宿主 `plugin.install`。
@@ -188,66 +275,19 @@ impl PluginHostService {
         validate_source_path(&self.config.plugin_root, &request.source_path)?;
 
         // P13：清单加载、验签与权限提取；拒绝时记 failed 且不触达宿主。
-        let manifest = match load_manifest(&request.source_path) {
-            Ok(manifest) => manifest,
-            Err(error) => {
-                self.mark_failed_with_version(&request.plugin_id, &request.plugin_version);
-                return Err(error);
-            }
-        };
-        if self.config.require_signature && manifest.is_none() {
-            self.mark_failed_with_version(&request.plugin_id, &request.plugin_version);
-            return Err(Error::new(
-                ErrorCode::InvalidRequest,
-                "plugin manifest required when signature verification is enabled",
-            ));
-        }
-        if let Some(manifest) = &manifest {
-            if manifest.signature.is_some() || self.config.require_signature {
-                if let Err(error) = verify_manifest(manifest, &self.config.verify_keys) {
-                    tracing::warn!(
-                        target: "dsh_plugin_host",
-                        audit = true,
-                        plugin = %request.plugin_id,
-                        "plugin signature rejected: {error}"
-                    );
-                    self.mark_failed_with_version(&request.plugin_id, &request.plugin_version);
-                    return Err(error);
-                }
-            }
-            if let Some(declared) = &manifest.plugin_id {
-                if declared != request.plugin_id.as_str() {
-                    self.mark_failed_with_version(&request.plugin_id, &request.plugin_version);
-                    return Err(Error::new(
-                        ErrorCode::InvalidRequest,
-                        "plugin manifest pluginId does not match install request",
-                    ));
-                }
-            }
-            if let Some(declared) = &manifest.plugin_version {
-                if declared != &request.plugin_version {
-                    self.mark_failed_with_version(&request.plugin_id, &request.plugin_version);
-                    return Err(Error::new(
-                        ErrorCode::InvalidRequest,
-                        "plugin manifest pluginVersion does not match install request",
-                    ));
-                }
-            }
-        }
-        let permissions = if self.config.enforce_permissions {
-            manifest
-                .map(|manifest| manifest.permissions)
-                .unwrap_or_default()
-        } else {
-            Permissions::unrestricted()
-        };
+        let permissions = self.resolve_permissions(
+            &request.source_path,
+            &request.plugin_id,
+            &request.plugin_version,
+        )?;
+        let instance_index = self.instance_index(&request.plugin_id);
 
         // 重装前清理旧工具与提示词。
         self.unregister_tools(&request.plugin_id);
         self.prompts.remove_plugin(&request.plugin_id);
 
         let result = {
-            let client = self.client.read().await;
+            let client = self.instances[instance_index].client.read().await;
             client
                 .call(
                     "plugin.install",
@@ -265,6 +305,8 @@ impl PluginHostService {
                         version: request.plugin_version.clone(),
                         tools: Vec::new(),
                         permissions: permissions.clone(),
+                        instance: instance_index,
+                        source_path: request.source_path.clone(),
                     },
                 );
                 Ok(self.status(&request.plugin_id).expect("installed plugin"))
@@ -277,11 +319,75 @@ impl PluginHostService {
                         version: request.plugin_version.clone(),
                         tools: Vec::new(),
                         permissions: permissions.clone(),
+                        instance: instance_index,
+                        source_path: request.source_path.clone(),
                     },
                 );
                 Err(error)
             }
         }
+    }
+
+    /// 解析清单并按配置验签，返回该插件应生效的权限。
+    fn resolve_permissions(
+        &self,
+        source: &Path,
+        plugin_id: &PluginId,
+        version: &str,
+    ) -> Result<Permissions, Error> {
+        let manifest = match load_manifest(source) {
+            Ok(manifest) => manifest,
+            Err(error) => {
+                self.mark_failed_with_version(plugin_id, version);
+                return Err(error);
+            }
+        };
+        if self.config.require_signature && manifest.is_none() {
+            self.mark_failed_with_version(plugin_id, version);
+            return Err(Error::new(
+                ErrorCode::InvalidRequest,
+                "plugin manifest required when signature verification is enabled",
+            ));
+        }
+        if let Some(manifest) = &manifest {
+            if manifest.signature.is_some() || self.config.require_signature {
+                if let Err(error) = verify_manifest(manifest, &self.config.verify_keys) {
+                    tracing::warn!(
+                        target: "dsh_plugin_host",
+                        audit = true,
+                        plugin = %plugin_id,
+                        "plugin signature rejected: {error}"
+                    );
+                    self.mark_failed_with_version(plugin_id, version);
+                    return Err(error);
+                }
+            }
+            if let Some(declared) = &manifest.plugin_id {
+                if declared != plugin_id.as_str() {
+                    self.mark_failed_with_version(plugin_id, version);
+                    return Err(Error::new(
+                        ErrorCode::InvalidRequest,
+                        "plugin manifest pluginId does not match install request",
+                    ));
+                }
+            }
+            if let Some(declared) = &manifest.plugin_version {
+                if declared != version {
+                    self.mark_failed_with_version(plugin_id, version);
+                    return Err(Error::new(
+                        ErrorCode::InvalidRequest,
+                        "plugin manifest pluginVersion does not match install request",
+                    ));
+                }
+            }
+        }
+        Ok(if self.config.enforce_permissions {
+            manifest
+                .map(|manifest| manifest.permissions)
+                .unwrap_or_default()
+        } else {
+            Permissions::unrestricted()
+        })
     }
 
     /// 激活插件：幂等；失败态需先重新安装。
@@ -297,8 +403,9 @@ impl PluginHostService {
             )),
             LifecycleAction::Idempotent => Ok(self.status(plugin_id).expect("active plugin")),
             LifecycleAction::CallHost => {
+                let instance = self.meta_instance(plugin_id);
                 let result = {
-                    let client = self.client.read().await;
+                    let client = self.instances[instance].client.read().await;
                     client
                         .call(
                             "plugin.activate",
@@ -309,7 +416,7 @@ impl PluginHostService {
                 };
                 match result {
                     Ok(_) => {
-                        if let Err(error) = self.refresh_tools(plugin_id).await {
+                        if let Err(error) = self.refresh_tools(plugin_id, instance).await {
                             self.mark_failed(plugin_id);
                             return Err(error);
                         }
@@ -343,8 +450,9 @@ impl PluginHostService {
                 Ok(self.status(plugin_id).expect("inactive plugin"))
             }
             LifecycleAction::CallHost => {
+                let instance = self.meta_instance(plugin_id);
                 let result = {
-                    let client = self.client.read().await;
+                    let client = self.instances[instance].client.read().await;
                     client
                         .call(
                             "plugin.deactivate",
@@ -397,9 +505,9 @@ impl PluginHostService {
     }
 
     /// 拉取某插件的工具列表并（重新）注册到 `ToolRegistry`。
-    async fn refresh_tools(&self, plugin_id: &PluginId) -> Result<(), Error> {
+    async fn refresh_tools(&self, plugin_id: &PluginId, instance: usize) -> Result<(), Error> {
         let result = {
-            let client = self.client.read().await;
+            let client = self.instances[instance].client.read().await;
             client
                 .call(
                     "tools/list",
@@ -437,11 +545,11 @@ impl PluginHostService {
                 }
             }
             let Some(tool) = PluginTool::from_host_tool(
-                self.client.clone(),
+                self.instances[instance].client.clone(),
                 plugin_id.clone(),
                 raw,
                 self.config.tool_timeout,
-                self.semaphore.clone(),
+                self.instances[instance].semaphore.clone(),
                 permissions.clone(),
             ) else {
                 continue;
@@ -463,88 +571,130 @@ impl PluginHostService {
         Ok(())
     }
 
-    /// 对账：以宿主 `plugin.status` 为准恢复本地状态与工具注册。
+    /// 对账：以各宿主 `plugin.status` 为准恢复本地状态与工具注册。
+    ///
+    /// 插件归属固定：已归属其它实例的插件不会被当前实例「抢走」，
+    /// 从而在实例崩溃重启后仍保持路由稳定。
     pub async fn reconcile(&self) -> Result<Vec<PluginStatus>, Error> {
-        let result = {
-            let client = self.client.read().await;
-            client
-                .call(
-                    "plugin.status",
-                    serde_json::json!({}),
-                    self.config.lifecycle_timeout,
-                )
-                .await
-        }?;
-        let plugins = result
-            .get("plugins")
-            .and_then(|value| value.as_array())
-            .ok_or_else(|| {
-                Error::new(
-                    ErrorCode::InvalidResponse,
-                    "plugin.status result missing plugins",
-                )
-            })?;
-        for entry in plugins {
-            let Some(id_str) = entry.get("pluginId").and_then(|value| value.as_str()) else {
-                continue;
+        for (index, instance) in self.instances.iter().enumerate() {
+            let result = {
+                let client = instance.client.read().await;
+                client
+                    .call(
+                        "plugin.status",
+                        serde_json::json!({}),
+                        self.config.lifecycle_timeout,
+                    )
+                    .await
             };
-            let Ok(plugin_id) = PluginId::parse(id_str) else {
-                tracing::warn!(
-                    target: "dsh_plugin_host",
-                    id = %id_str,
-                    "host reported invalid plugin id"
-                );
-                continue;
-            };
-            let state = entry
-                .get("state")
-                .and_then(|value| value.as_str())
-                .and_then(PluginState::parse)
-                .unwrap_or(PluginState::Installed);
-            let version = entry
-                .get("version")
-                .and_then(|value| value.as_str())
-                .unwrap_or_default()
-                .to_string();
-            self.upsert_meta(&plugin_id, state, version);
-            if state == PluginState::Active {
-                if let Err(error) = self.refresh_tools(&plugin_id).await {
+            let result = match result {
+                Ok(result) => result,
+                Err(error) => {
                     tracing::warn!(
                         target: "dsh_plugin_host",
-                        plugin = %plugin_id,
-                        "reconcile refresh_tools failed: {error}"
+                        instance = index,
+                        "reconcile skipped instance: {error}"
                     );
+                    continue;
                 }
-            } else {
-                self.unregister_tools(&plugin_id);
+            };
+            let plugins = result
+                .get("plugins")
+                .and_then(|value| value.as_array())
+                .ok_or_else(|| {
+                    Error::new(
+                        ErrorCode::InvalidResponse,
+                        "plugin.status result missing plugins",
+                    )
+                })?;
+            for entry in plugins {
+                let Some(id_str) = entry.get("pluginId").and_then(|value| value.as_str()) else {
+                    continue;
+                };
+                let Ok(plugin_id) = PluginId::parse(id_str) else {
+                    tracing::warn!(
+                        target: "dsh_plugin_host",
+                        id = %id_str,
+                        "host reported invalid plugin id"
+                    );
+                    continue;
+                };
+                if let Some(existing) = self.get_meta(&plugin_id) {
+                    if existing.instance != index {
+                        continue;
+                    }
+                }
+                let state = entry
+                    .get("state")
+                    .and_then(|value| value.as_str())
+                    .and_then(PluginState::parse)
+                    .unwrap_or(PluginState::Installed);
+                let version = entry
+                    .get("version")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                self.upsert_meta(&plugin_id, state, version, index);
+                if state == PluginState::Active {
+                    if let Err(error) = self.refresh_tools(&plugin_id, index).await {
+                        tracing::warn!(
+                            target: "dsh_plugin_host",
+                            plugin = %plugin_id,
+                            "reconcile refresh_tools failed: {error}"
+                        );
+                    }
+                } else {
+                    self.unregister_tools(&plugin_id);
+                }
             }
         }
         Ok(self.list())
     }
 
-    /// 重新连接宿主（用于重启）：启动新进程、握手、重启通知消费并对账。
+    /// 重新连接宿主（用于重启）：仅重建已退出的实例，其它实例不受影响。
     pub async fn reconnect_with(&self, host: &HostConfig) -> Result<(), Error> {
-        let client = PluginHostClient::start(host).await?;
-        client.initialize().await?;
-        {
-            let mut guard = self.client.write().await;
-            *guard = client;
+        let mut reconnected = false;
+        for instance in &self.instances {
+            if instance.client.read().await.is_alive() {
+                continue;
+            }
+            let client = PluginHostClient::start(host).await?;
+            client.initialize().await?;
+            {
+                let mut guard = instance.client.write().await;
+                *guard = client;
+            }
+            reconnected = true;
+            self.spawn_notification_consumer(instance);
         }
-        self.spawn_notification_consumer();
+        if reconnected {
+            tracing::info!(target: "dsh_plugin_host", "plugin host instances reconnected");
+        }
         self.reconcile().await?;
         Ok(())
     }
 
-    /// 关闭：停止通知消费并关闭宿主进程。
+    /// 关闭：停止通知消费并关闭全部宿主进程。
     pub async fn shutdown(&self) -> Result<(), Error> {
-        if let Some(handle) = self.notif_task.lock().expect("notif task").take() {
-            handle.abort();
+        let mut first_error = None;
+        for instance in &self.instances {
+            if let Some(handle) = instance.notif_task.lock().expect("notif task").take() {
+                handle.abort();
+            }
+            let mut client = instance.client.write().await;
+            if let Err(error) = client.shutdown().await {
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
+            }
         }
-        let mut client = self.client.write().await;
-        client.shutdown().await
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 
-    /// 优雅关闭：先停用全部 `active` 插件，再通知宿主退出；
+    /// 优雅关闭：先停用全部 `active` 插件，再通知各宿主退出；
     /// 超过 `grace` 未完成则强制结束进程。
     pub async fn shutdown_gracefully(&self, grace: Duration) -> Result<(), Error> {
         let active: Vec<PluginId> = self
@@ -562,28 +712,51 @@ impl PluginHostService {
                 );
             }
         }
-        if let Some(handle) = self.notif_task.lock().expect("notif task").take() {
-            handle.abort();
-        }
-        let mut client = self.client.write().await;
-        match tokio::time::timeout(grace, client.shutdown()).await {
-            Ok(result) => result,
-            Err(_) => {
-                tracing::warn!(
-                    target: "dsh_plugin_host",
-                    grace_ms = grace.as_millis(),
-                    "plugin host shutdown timed out; forcing kill"
-                );
-                client.force_kill().await
+        let mut first_error = None;
+        for instance in &self.instances {
+            if let Some(handle) = instance.notif_task.lock().expect("notif task").take() {
+                handle.abort();
             }
+            let mut client = instance.client.write().await;
+            match tokio::time::timeout(grace, client.shutdown()).await {
+                Ok(result) => {
+                    if let Err(error) = result {
+                        if first_error.is_none() {
+                            first_error = Some(error);
+                        }
+                    }
+                }
+                Err(_) => {
+                    tracing::warn!(
+                        target: "dsh_plugin_host",
+                        grace_ms = grace.as_millis(),
+                        "plugin host shutdown timed out; forcing kill"
+                    );
+                    if let Err(error) = client.force_kill().await {
+                        if first_error.is_none() {
+                            first_error = Some(error);
+                        }
+                    }
+                }
+            }
+        }
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
         }
     }
 
-    fn spawn_notification_consumer(&self) {
-        if let Some(handle) = self.notif_task.lock().expect("notif task").take() {
+    fn spawn_all_notification_consumers(&self) {
+        for instance in &self.instances {
+            self.spawn_notification_consumer(instance);
+        }
+    }
+
+    fn spawn_notification_consumer(&self, instance: &HostInstance) {
+        if let Some(handle) = instance.notif_task.lock().expect("notif task").take() {
             handle.abort();
         }
-        let client = self.client.clone();
+        let client = instance.client.clone();
         let prompts = self.prompts.clone();
         let handle = tokio::spawn(async move {
             let rx = {
@@ -616,11 +789,57 @@ impl PluginHostService {
                 }
             }
         });
-        *self.notif_task.lock().expect("notif task") = Some(handle);
+        *instance.notif_task.lock().expect("notif task") = Some(handle);
+    }
+
+    /// 热重载单个插件：停用 → 重读清单/验签 → 激活。
+    ///
+    /// 不重启宿主、不影响其它插件；在途调用持有已构造的工具句柄继续执行，
+    /// 新调用在工具重新注册前返回不可用。
+    pub async fn reload(&self, plugin_id: &PluginId) -> Result<PluginStatus, Error> {
+        let meta = self
+            .get_meta(plugin_id)
+            .ok_or_else(|| Error::new(ErrorCode::NotFound, "plugin not installed"))?;
+        if meta.source_path.as_os_str().is_empty() {
+            return Err(Error::new(
+                ErrorCode::InvalidRequest,
+                "plugin source path is unknown; reinstall required before reload",
+            ));
+        }
+        let permissions = self.resolve_permissions(&meta.source_path, plugin_id, &meta.version)?;
+        self.deactivate(plugin_id).await?;
+        self.set_permissions(plugin_id, permissions);
+        self.activate(plugin_id).await
+    }
+
+    /// 插件路由到的实例序号（按插件 ID 哈希）。
+    pub fn instance_of(&self, plugin_id: &PluginId) -> usize {
+        self.instance_index(plugin_id)
+    }
+
+    fn instance_index(&self, plugin_id: &PluginId) -> usize {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        plugin_id.as_str().hash(&mut hasher);
+        (hasher.finish() as usize) % self.instances.len()
+    }
+
+    /// 插件归属实例；未登记时按哈希路由。
+    fn meta_instance(&self, plugin_id: &PluginId) -> usize {
+        self.get_meta(plugin_id)
+            .map(|meta| meta.instance)
+            .unwrap_or_else(|| self.instance_index(plugin_id))
     }
 
     fn get_meta(&self, plugin_id: &PluginId) -> Option<PluginMeta> {
         self.states.lock().expect("states").get(plugin_id).cloned()
+    }
+
+    fn set_permissions(&self, plugin_id: &PluginId, permissions: Permissions) {
+        let mut states = self.states.lock().expect("states");
+        if let Some(meta) = states.get_mut(plugin_id) {
+            meta.permissions = permissions;
+        }
     }
 
     fn set_meta(&self, plugin_id: &PluginId, meta: PluginMeta) {
@@ -631,6 +850,11 @@ impl PluginHostService {
     }
 
     fn set_tools(&self, plugin_id: &PluginId, tools: Vec<String>) {
+        let instance = self.meta_instance(plugin_id);
+        let source_path = self
+            .get_meta(plugin_id)
+            .map(|meta| meta.source_path)
+            .unwrap_or_default();
         let mut states = self.states.lock().expect("states");
         let meta = states
             .entry(plugin_id.clone())
@@ -639,6 +863,8 @@ impl PluginHostService {
                 version: String::new(),
                 tools: Vec::new(),
                 permissions: Permissions::unrestricted(),
+                instance,
+                source_path,
             });
         meta.tools = tools;
     }
@@ -650,7 +876,13 @@ impl PluginHostService {
         }
     }
 
-    fn upsert_meta(&self, plugin_id: &PluginId, state: PluginState, version: String) {
+    fn upsert_meta(
+        &self,
+        plugin_id: &PluginId,
+        state: PluginState,
+        version: String,
+        instance: usize,
+    ) {
         let mut states = self.states.lock().expect("states");
         let meta = states
             .entry(plugin_id.clone())
@@ -663,6 +895,8 @@ impl PluginHostService {
                 } else {
                     Permissions::unrestricted()
                 },
+                instance,
+                source_path: PathBuf::new(),
             });
         meta.state = state;
         meta.version = version;
@@ -674,6 +908,11 @@ impl PluginHostService {
 
     /// 安装前拒绝时记录版本与失败态（尚无权限声明，取最小权限）。
     fn mark_failed_with_version(&self, plugin_id: &PluginId, version: &str) {
+        let instance = self.meta_instance(plugin_id);
+        let source_path = self
+            .get_meta(plugin_id)
+            .map(|meta| meta.source_path)
+            .unwrap_or_default();
         self.set_meta(
             plugin_id,
             PluginMeta {
@@ -681,6 +920,8 @@ impl PluginHostService {
                 version: version.to_owned(),
                 tools: Vec::new(),
                 permissions: Permissions::default(),
+                instance,
+                source_path,
             },
         );
     }

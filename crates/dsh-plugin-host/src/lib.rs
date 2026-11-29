@@ -15,7 +15,9 @@ pub mod transport;
 
 pub use client::{HostNotification, InitializeInfo, PluginHostClient};
 pub use hook::{DEFAULT_HOOK_TIMEOUT, PluginHook, map_invoke_result};
-pub use lifecycle::{InstallRequest, PluginHostConfig, PluginHostService, RuntimeType};
+pub use lifecycle::{
+    ContainerMode, InstallRequest, PluginHostConfig, PluginHostService, RuntimeType,
+};
 pub use prompts::{PromptSegment, PromptSet};
 pub use rpc::{Incoming, MAX_FRAME_BYTES, PROTOCOL_VERSION, RpcError};
 pub use security::{Manifest, Permissions, load_manifest, sign_manifest, verify_manifest};

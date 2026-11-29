@@ -325,6 +325,142 @@ async fn signature_required_rejects_unsigned_and_accepts_signed() {
 }
 
 #[tokio::test]
+async fn reload_reloads_manifest_without_affecting_other_plugins() {
+    let root = temp_plugin_root("reload");
+    let demo_source = root.join("demo.jar");
+    let other_source = root.join("other.jar");
+    std::fs::write(&demo_source, b"mock").expect("write demo");
+    std::fs::write(&other_source, b"mock").expect("write other");
+    let demo_manifest = |tools: &[&str]| {
+        serde_json::json!({
+            "pluginId": "demo",
+            "pluginVersion": "1.0.0",
+            "permissions": {"tools": tools},
+        })
+    };
+    std::fs::write(
+        format!("{}.manifest.json", demo_source.display()),
+        serde_json::to_vec(&demo_manifest(&["now"])).expect("manifest"),
+    )
+    .expect("write demo manifest");
+    std::fs::write(
+        format!("{}.manifest.json", other_source.display()),
+        r#"{"pluginId":"other","pluginVersion":"1.0.0","permissions":{"tools":["now"]}}"#,
+    )
+    .expect("write other manifest");
+
+    let host = mock_config(&[]);
+    let registry = Arc::new(ToolRegistry::default());
+    let config = PluginHostConfig {
+        plugin_root: root.clone(),
+        enforce_permissions: true,
+        ..Default::default()
+    };
+    let service =
+        PluginHostService::start(&host, registry.clone(), Arc::new(PromptSet::new()), config)
+            .await
+            .expect("start service");
+    for (id, source) in [("demo", &demo_source), ("other", &other_source)] {
+        service
+            .install(InstallRequest {
+                plugin_id: PluginId::parse(id).expect("id"),
+                display_name: None,
+                plugin_version: "1.0.0".into(),
+                runtime_type: RuntimeType::JavaNative,
+                source_path: source.clone(),
+                entrypoint: None,
+            })
+            .await
+            .expect("install");
+        service
+            .activate(&PluginId::parse(id).expect("id"))
+            .await
+            .expect("activate");
+    }
+    let demo = PluginId::parse("demo").expect("id");
+    let other = PluginId::parse("other").expect("id");
+    let demo_tool = format!("plugin__{}__now", demo);
+    let other_tool = format!("plugin__{}__now", other);
+    assert!(registry.get(&demo_tool).is_some());
+    assert!(registry.get(&other_tool).is_some());
+
+    // 重载清单：demo 禁用全部工具；other 不受影响。
+    std::fs::write(
+        format!("{}.manifest.json", demo_source.display()),
+        serde_json::to_vec(&demo_manifest(&[])).expect("manifest"),
+    )
+    .expect("rewrite manifest");
+    let status = service.reload(&demo).await.expect("reload");
+    assert_eq!(status.state, PluginState::Active);
+    assert_eq!(status.tools, 0, "重载后按新清单生效");
+    assert!(registry.get(&demo_tool).is_none());
+    assert!(
+        registry.get(&other_tool).is_some(),
+        "其它插件工具不受重载影响"
+    );
+
+    service.shutdown().await.expect("shutdown");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn multiple_instances_route_plugins_independently() {
+    let root = temp_plugin_root("multi-instance");
+    let host = mock_config(&[]);
+    let registry = Arc::new(ToolRegistry::default());
+    let config = PluginHostConfig {
+        plugin_root: root.clone(),
+        instances: 2,
+        ..Default::default()
+    };
+    let service =
+        PluginHostService::start(&host, registry.clone(), Arc::new(PromptSet::new()), config)
+            .await
+            .expect("start service");
+    assert_eq!(service.instances(), 2);
+
+    // 寻找两个哈希到不同实例的插件 ID。
+    let mut chosen: Vec<(PluginId, usize)> = Vec::new();
+    for index in 0..64 {
+        let id = PluginId::parse(format!("demo-{index}")).expect("id");
+        let instance = service.instance_of(&id);
+        if chosen.iter().all(|(_, existing)| *existing != instance) {
+            chosen.push((id, instance));
+            if chosen.len() == 2 {
+                break;
+            }
+        }
+    }
+    assert_eq!(chosen.len(), 2, "应能覆盖两个实例");
+    assert_ne!(chosen[0].1, chosen[1].1);
+
+    for (id, _) in &chosen {
+        let source = root.join(format!("{id}.jar"));
+        std::fs::write(&source, b"mock").expect("write source");
+        service
+            .install(InstallRequest {
+                plugin_id: id.clone(),
+                display_name: None,
+                plugin_version: "1.0.0".into(),
+                runtime_type: RuntimeType::JavaNative,
+                source_path: source,
+                entrypoint: None,
+            })
+            .await
+            .expect("install");
+        let status = service.activate(id).await.expect("activate");
+        assert_eq!(status.tools, 1);
+    }
+    assert_eq!(service.list().len(), 2);
+    for (id, _) in &chosen {
+        assert!(registry.get(&format!("plugin__{id}__now")).is_some());
+    }
+
+    service.shutdown().await.expect("shutdown");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
 async fn source_path_outside_root_is_rejected() {
     let root = temp_plugin_root("outside");
     let outside = root.parent().unwrap().join("dsh-p4-evil-outside.jar");

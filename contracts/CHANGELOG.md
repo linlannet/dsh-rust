@@ -6,6 +6,7 @@
 
 ### Added
 
+- 新增 `POST /api/harness/plugins/{pluginId}/reload`（单插件热重载）；插件宿主支持 `DSH_PLUGIN_HOST_INSTANCES` 实例池与 `DSH_PLUGIN_CONTAINER_MODE=none|process`。
 - 插件安全：新增可选清单（`plugin.json`/`manifest.json`）与 `permissions` 声明；`DSH_PLUGIN_REQUIRE_SIGNATURE`/`DSH_PLUGIN_VERIFY_KEYS`/`DSH_PLUGIN_ENFORCE_PERMISSIONS` 控制验签与权限强制；签名算法 HMAC-SHA256（0.2.3 无新增依赖）。
 - 新增 `GET /api/sessions/{session_id}/export?format=jsonl|text`（会话事件导出）与 `GET /api/audit/sessions`（只读分页审计），均受租户隔离约束。
 - 迁移 `0003-event-tenant`：`session_event` 新增 `tenant` 列（默认 `default`），唯一约束改为 `(session_id, tenant, seq)`；`SessionRepository`/`EventLog` 新增租户参数，跨租户读取不可见。

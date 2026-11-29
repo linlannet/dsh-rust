@@ -76,6 +76,8 @@ pub mod routes {
     pub const PLUGIN_ENABLE: &str = "/api/harness/plugins/{plugin_id}/enable";
     /// 桌面端：停用插件。
     pub const PLUGIN_DISABLE: &str = "/api/harness/plugins/{plugin_id}/disable";
+    /// 桌面端：单插件热重载（停用 → 重读清单 → 激活）。
+    pub const PLUGIN_RELOAD: &str = "/api/harness/plugins/{plugin_id}/reload";
     /// 桌面端：卸载插件（本版拒绝）。
     pub const PLUGIN_UNINSTALL: &str = "/api/harness/plugins/{plugin_id}/uninstall";
     /// 桌面端：JAR 分析（本版拒绝）。

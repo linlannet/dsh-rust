@@ -129,6 +129,58 @@ fn install_body(source_path: &Path) -> String {
 }
 
 #[tokio::test]
+async fn reload_endpoint_reactivates_plugin() {
+    let (app, service, registry, root) = app_with_host(None).await;
+    let source = root.join("sample-plugin-0.1.0.jar");
+    let (status, _) = send(
+        app.clone(),
+        request(
+            "POST",
+            "/api/harness/plugins/install",
+            Some(install_body(&source)),
+            LOOPBACK,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body) = send(
+        app.clone(),
+        request(
+            "POST",
+            "/api/harness/plugins/activate",
+            Some(json!({"pluginId": "sample-plugin"}).to_string()),
+            LOOPBACK,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let tool_name = "plugin__sample-plugin__now";
+    assert!(registry.get(tool_name).is_some());
+
+    let (status, body) = send(
+        app,
+        request(
+            "POST",
+            "/api/harness/plugins/sample-plugin/reload",
+            None,
+            LOOPBACK,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["code"], "00000");
+    assert_eq!(body["data"]["status"], "ACTIVE");
+    assert!(registry.get(tool_name).is_some(), "reload 后工具恢复");
+
+    service.shutdown().await.expect("shutdown");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
 async fn install_list_deactivate_flow_registers_and_removes_tool() {
     let (app, service, registry, root) = app_with_host(None).await;
     let tool_name = "plugin__sample-plugin__now";

@@ -247,6 +247,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(crate::routes::PLUGIN_ENABLE, post(compat::plugin::enable))
         .route(crate::routes::PLUGIN_DISABLE, post(compat::plugin::disable))
+        .route(crate::routes::PLUGIN_RELOAD, post(compat::plugin::reload))
         .route(
             crate::routes::PLUGIN_UNINSTALL,
             post(compat::plugin::uninstall),

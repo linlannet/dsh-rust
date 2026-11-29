@@ -63,6 +63,10 @@ pub struct Config {
     pub plugin_verify_keys: Vec<String>,
     /// 是否强制插件权限声明。
     pub plugin_enforce_permissions: bool,
+    /// 插件宿主实例数（`DSH_PLUGIN_HOST_INSTANCES`）。
+    pub plugin_host_instances: usize,
+    /// 插件宿主隔离模式（`DSH_PLUGIN_CONTAINER_MODE`：`none`/`process`）。
+    pub plugin_container_mode: dsh_plugin_host::ContainerMode,
     /// 本机 API 密钥；`Some` 时启用 `X-API-Key`/`Bearer` 鉴权（桌面 sidecar 注入）。
     pub api_key: Option<String>,
     /// 多 API Key（逗号分隔 `key[:tenant]`）；与 `api_key` 合并启用多租户鉴权。
@@ -238,6 +242,18 @@ impl Config {
             );
         }
         let plugin_enforce_permissions = parse_bool("DSH_PLUGIN_ENFORCE_PERMISSIONS");
+        let plugin_host_instances = parse_u64("DSH_PLUGIN_HOST_INSTANCES", 1)? as usize;
+        if plugin_host_instances == 0 {
+            return Err("DSH_PLUGIN_HOST_INSTANCES must be at least 1".to_owned());
+        }
+        let plugin_container_mode = match optional_env("DSH_PLUGIN_CONTAINER_MODE") {
+            None => dsh_plugin_host::ContainerMode::Process,
+            Some(value) => dsh_plugin_host::ContainerMode::parse(&value).ok_or_else(|| {
+                format!(
+                    "DSH_PLUGIN_CONTAINER_MODE must be none or process (docker is not implemented): {value}"
+                )
+            })?,
+        };
         Ok(Self {
             bind_addr,
             model,
@@ -266,6 +282,8 @@ impl Config {
             plugin_require_signature,
             plugin_verify_keys,
             plugin_enforce_permissions,
+            plugin_host_instances,
+            plugin_container_mode,
             api_key,
             api_keys,
             api_keys_file,
