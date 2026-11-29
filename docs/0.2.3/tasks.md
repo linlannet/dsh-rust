@@ -1,6 +1,6 @@
 # DeepSeek Harness Rust v0.2.3 任务清单：桌面接入 + 能力补全
 
-> 依赖：0.2.2 ｜ 覆盖：`spec.md` §2–§8（验收 A1–A23）｜ 状态：P1–P9 已完成，其余待办
+> 依赖：0.2.2 ｜ 覆盖：`spec.md` §2–§8（验收 A1–A23）｜ 状态：P1–P10 已完成，其余待办
 >
 > **范围声明**：本版吸收原 0.2.4 与「后续」的全部已知范围——审批矩阵、人工介入、完整鉴权、多租户、事件治理、可插拔存储、插件安全、宿主多实例/热重载、会话导出审计、插件事件流扩展、契约冻结 1.0.0。不再保留独立的 0.2.4 / 后续版本。
 >
@@ -19,7 +19,7 @@
 | P7 | 审批与权限矩阵（策略/审批单/挂起恢复） | A13 通过 | 已完成 |
 | P8 | 人工介入（question 事件/回答端点） | A14 通过 | 已完成 |
 | P9 | 完整鉴权（多 key/Bearer/白名单） | A15 通过 | 已完成 |
-| P10 | 多租户（tenant 提取/行级隔离） | A16 通过 | 待办 |
+| P10 | 多租户（tenant 提取/行级隔离） | A16 通过 | 已完成 |
 | P11 | 事件归档/清理 + 会话导出/审计 | A17/A18 通过 | 待办 |
 | P12 | 可插拔存储后端 | A19 通过 | 待办 |
 | P13 | 插件安全（签名/沙箱/权限声明） | A20 通过 | 待办 |
@@ -134,10 +134,12 @@
 
 ## P10 多租户隔离
 
-- [ ] `tenant_id` 提取：`X-Tenant-Id` 头（External）或 Managed 注入（`DSH_DEFAULT_TENANT`），缺失归 `default`；`TenantContext` 透传至 case 层
-- [ ] Repository trait 方法签名增加 `tenant_id`；`SqliteSessionRepository`/`SqliteEventLog` 所有查询强制带 `tenant_id` 条件（0.2.2 无租户调用传 `default` 保持兼容）；验收：迁移加 `tenant_id` 列（默认 `default`），既有数据不丢
-- [ ] 跨租户访问一律 `A0404`（不泄露存在性）；验收：集成测试断言跨租户会话/事件/插件配置互不可见
-- [ ] sidecar smoke + 桌面联调验证单租户场景不受影响
+> **已完成。** 事件表迁移 `0003-event-tenant`；会话与事件查询均强制租户条件，跨租户 `not_found`。插件宿主为进程级全局资源，本版没有持久化「插件配置」表，故无租户维度数据可隔离。
+
+- [x] `tenant_id` 提取：`X-Tenant-Id` 头（External）或 Managed 注入（`DSH_DEFAULT_TENANT`），缺失归 `default`；`TenantContext` 透传至 case 层
+- [x] Repository trait 方法签名增加 `tenant_id`；`SqliteSessionRepository`/`SqliteEventLog` 所有查询强制带 `tenant_id` 条件（0.2.2 无租户调用传 `default` 保持兼容）；验收：迁移加 `tenant_id` 列（默认 `default`），既有数据不丢
+- [x] 跨租户访问一律 `A0404`（不泄露存在性）；验收：集成测试断言跨租户会话/事件互不可见（插件配置为宿主全局，无持久化行可隔离）
+- [x] sidecar smoke + 桌面联调验证单租户场景不受影响
 
 ## P11 事件归档/清理 + 会话导出/审计
 

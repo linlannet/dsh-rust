@@ -16,7 +16,12 @@ use dsh_infra::{
     EchoTool, InMemorySessionEventLog, InMemorySessionRepository, SqliteEventLog,
     SqliteSessionRepository, SqliteStore,
 };
-use dsh_types::{AgentId, Error, JsonValue, SessionEvent, ToolCallRequest};
+use dsh_types::{AgentId, Error, JsonValue, SessionEvent, TenantId, ToolCallRequest};
+
+/// 默认租户（未启用多租户时的归属）。
+fn tenant() -> TenantId {
+    TenantId::parse("default").expect("default tenant")
+}
 
 /// 第一步调用 `echo` 工具，第二步以文本收尾；两次运行的事件形状完全可复现。
 struct ToolThenText {
@@ -167,10 +172,10 @@ async fn sqlite_and_memory_produce_identical_event_streams() {
     assert_eq!(memory_outcome.tool_calls, sqlite_outcome.tool_calls);
 
     let memory_events = memory_log
-        .list_after(&memory_outcome.session_id, 0, 1000)
+        .list_after(&memory_outcome.session_id, 0, 1000, &tenant())
         .expect("memory events");
     let sqlite_events = sqlite_log
-        .list_after(&sqlite_outcome.session_id, 0, 1000)
+        .list_after(&sqlite_outcome.session_id, 0, 1000, &tenant())
         .expect("sqlite events");
 
     assert_eq!(
@@ -180,10 +185,10 @@ async fn sqlite_and_memory_produce_identical_event_streams() {
     );
     assert_eq!(
         memory_log
-            .last_seq(&memory_outcome.session_id)
+            .last_seq(&memory_outcome.session_id, &tenant())
             .expect("memory last_seq"),
         sqlite_log
-            .last_seq(&sqlite_outcome.session_id)
+            .last_seq(&sqlite_outcome.session_id, &tenant())
             .expect("sqlite last_seq"),
         "last_seq 一致"
     );

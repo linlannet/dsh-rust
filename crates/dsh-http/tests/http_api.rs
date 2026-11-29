@@ -332,12 +332,20 @@ async fn session_events_reports_storage_unavailable() {
     }
 
     impl EventLog for ReadFailingLog {
-        fn append(&self, event: SessionEvent) -> Result<SessionEvent, Error> {
-            self.inner.append(event)
+        fn append(
+            &self,
+            event: SessionEvent,
+            tenant: &dsh_types::TenantId,
+        ) -> Result<SessionEvent, Error> {
+            self.inner.append(event, tenant)
         }
 
-        fn append_many(&self, events: Vec<SessionEvent>) -> Result<Vec<SessionEvent>, Error> {
-            self.inner.append_many(events)
+        fn append_many(
+            &self,
+            events: Vec<SessionEvent>,
+            tenant: &dsh_types::TenantId,
+        ) -> Result<Vec<SessionEvent>, Error> {
+            self.inner.append_many(events, tenant)
         }
 
         fn list_after(
@@ -345,6 +353,7 @@ async fn session_events_reports_storage_unavailable() {
             _session_id: &SessionId,
             _after_seq: u64,
             _limit: usize,
+            _tenant: &dsh_types::TenantId,
         ) -> Result<Vec<SessionEvent>, Error> {
             Err(Error::new(
                 ErrorCode::StorageUnavailable,
@@ -352,8 +361,12 @@ async fn session_events_reports_storage_unavailable() {
             ))
         }
 
-        fn last_seq(&self, session_id: &SessionId) -> Result<u64, Error> {
-            self.inner.last_seq(session_id)
+        fn last_seq(
+            &self,
+            session_id: &SessionId,
+            tenant: &dsh_types::TenantId,
+        ) -> Result<u64, Error> {
+            self.inner.last_seq(session_id, tenant)
         }
     }
 

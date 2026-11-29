@@ -18,6 +18,13 @@ const TENANT_SQL: &str =
 /// 多租户迁移版本号。
 const TENANT_VERSION: &str = "0002-session-tenant";
 
+/// 事件多租户迁移脚本：为 `session_event` 增加 `tenant` 列与索引。
+const EVENT_TENANT_SQL: &str =
+    include_str!("../../../../contracts/v1/persistence/migrations/0003-event-tenant.sql");
+
+/// 事件多租户迁移版本号。
+const EVENT_TENANT_VERSION: &str = "0003-event-tenant";
+
 /// 依次执行全部迁移；每个脚本由 `schema_migration` 保证至多应用一次。
 pub(crate) fn apply(connection: &mut Connection) -> Result<(), Error> {
     let transaction = connection.transaction().map_err(map_sqlite_error)?;
@@ -40,6 +47,18 @@ pub(crate) fn apply(connection: &mut Connection) -> Result<(), Error> {
             .execute(
                 "INSERT INTO schema_migration (version, applied_at) VALUES (?1, ?2)",
                 rusqlite::params![TENANT_VERSION, now_rfc3339()],
+            )
+            .map_err(map_sqlite_error)?;
+    }
+    // 0003：事件增加租户列与索引，仅在未应用时执行。
+    if !is_applied(&transaction, EVENT_TENANT_VERSION)? {
+        transaction
+            .execute_batch(EVENT_TENANT_SQL)
+            .map_err(map_sqlite_error)?;
+        transaction
+            .execute(
+                "INSERT INTO schema_migration (version, applied_at) VALUES (?1, ?2)",
+                rusqlite::params![EVENT_TENANT_VERSION, now_rfc3339()],
             )
             .map_err(map_sqlite_error)?;
     }

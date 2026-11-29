@@ -142,6 +142,94 @@ mod tests {
         SessionEvent::pending(session_id("sess-1"), kind, "2026-11-28T00:00:00Z")
     }
 
+    fn tenant() -> dsh_types::TenantId {
+        dsh_types::TenantId::parse("default").expect("valid tenant")
+    }
+
+    fn tenant_named(value: &str) -> dsh_types::TenantId {
+        dsh_types::TenantId::parse(value).expect("valid tenant")
+    }
+
+    #[test]
+    fn event_log_isolates_tenants() {
+        let db = TempDb::new("event-tenant");
+        let log = SqliteEventLog::new(db.store());
+        let tenant_a = tenant_named("tenant-a");
+        let tenant_b = tenant_named("tenant-b");
+        let session = session_id("shared-session");
+
+        log.append(
+            SessionEvent::pending(
+                session.clone(),
+                event_type::RUN_STARTED,
+                "2026-11-28T00:00:00Z",
+            ),
+            &tenant_a,
+        )
+        .expect("append a");
+        log.append(
+            SessionEvent::pending(
+                session.clone(),
+                event_type::RUN_STARTED,
+                "2026-11-28T00:00:00Z",
+            ),
+            &tenant_b,
+        )
+        .expect("append b");
+
+        assert_eq!(
+            log.list_after(&session, 0, 10, &tenant_a)
+                .expect("list a")
+                .len(),
+            1
+        );
+        assert_eq!(
+            log.list_after(&session, 0, 10, &tenant_b)
+                .expect("list b")
+                .len(),
+            1
+        );
+        assert_eq!(
+            log.last_seq(&session, &tenant_a).expect("seq a"),
+            1,
+            "租户内 seq 独立分配"
+        );
+        // 未知租户不可见。
+        assert!(
+            log.list_after(&session, 0, 10, &tenant_named("tenant-c"))
+                .expect("list c")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn session_repository_isolates_tenants() {
+        let db = TempDb::new("session-tenant");
+        let repository = SqliteSessionRepository::new(db.store());
+        let id = session_id("sess-tenant");
+        let tenant_a = tenant_named("tenant-a");
+
+        let mut session = Session::new(id.clone()).with_tenant(Some(tenant_a.clone()));
+        session.title = Some("a".to_owned());
+        repository.save(&session).expect("save");
+
+        assert!(repository.load(&id, &tenant_a).expect("load a").is_some());
+        assert!(
+            repository
+                .load(&id, &tenant_named("tenant-b"))
+                .expect("load b")
+                .is_none(),
+            "跨租户读取必须不可见"
+        );
+        assert_eq!(repository.list(&tenant_a, 10).expect("list a").len(), 1);
+        assert!(
+            repository
+                .list(&tenant_named("tenant-b"), 10)
+                .expect("list b")
+                .is_empty()
+        );
+    }
+
     #[test]
     fn migration_is_idempotent() {
         let db = TempDb::new("migration");
@@ -159,7 +247,7 @@ mod tests {
         let reopened = SqliteSessionRepository::new(db.store());
         assert!(
             reopened
-                .load(&session_id("sess-1"))
+                .load(&session_id("sess-1"), &tenant())
                 .expect("load")
                 .is_some()
         );
@@ -181,7 +269,10 @@ mod tests {
         }
 
         let repository = SqliteSessionRepository::new(db.store());
-        let loaded = repository.load(&id).expect("load").expect("present");
+        let loaded = repository
+            .load(&id, &tenant())
+            .expect("load")
+            .expect("present");
         assert_eq!(loaded.title.as_deref(), Some("演示"));
         assert_eq!(loaded.messages.len(), 2);
         assert_eq!(loaded.messages[0].role, Role::User);
@@ -195,7 +286,7 @@ mod tests {
         let repository = SqliteSessionRepository::new(db.store());
         assert!(
             repository
-                .load(&session_id("sess-absent"))
+                .load(&session_id("sess-absent"), &tenant())
                 .expect("load")
                 .is_none()
         );
@@ -217,7 +308,10 @@ mod tests {
         session.messages = vec![ChatMessage::text(Role::User, "only")];
         repository.save(&session).expect("second save");
 
-        let loaded = repository.load(&id).expect("load").expect("present");
+        let loaded = repository
+            .load(&id, &tenant())
+            .expect("load")
+            .expect("present");
         assert_eq!(loaded.messages.len(), 1, "旧消息不应残留");
         assert_eq!(loaded.messages[0].as_text(), "only");
     }
@@ -228,15 +322,19 @@ mod tests {
         {
             let log = SqliteEventLog::new(db.store());
             for _ in 0..3 {
-                log.append(pending(event_type::RUN_STARTED))
+                log.append(pending(event_type::RUN_STARTED), &tenant())
                     .expect("append");
             }
-            assert_eq!(log.last_seq(&session_id("sess-1")).expect("last_seq"), 3);
+            assert_eq!(
+                log.last_seq(&session_id("sess-1"), &tenant())
+                    .expect("last_seq"),
+                3
+            );
         }
 
         let log = SqliteEventLog::new(db.store());
         let stored = log
-            .append(pending(event_type::RUN_COMPLETED))
+            .append(pending(event_type::RUN_COMPLETED), &tenant())
             .expect("append");
         assert_eq!(stored.seq, 4, "重启后 seq 接续历史最大值");
     }
@@ -248,19 +346,26 @@ mod tests {
         let other = SessionId::parse("sess-2").expect("valid identifier");
 
         for _ in 0..3 {
-            log.append(pending(event_type::TOOL_REQUESTED))
+            log.append(pending(event_type::TOOL_REQUESTED), &tenant())
                 .expect("append");
         }
-        log.append(SessionEvent::pending(
-            other.clone(),
-            event_type::TOOL_REQUESTED,
-            "2026-11-28T00:00:00Z",
-        ))
+        log.append(
+            SessionEvent::pending(
+                other.clone(),
+                event_type::TOOL_REQUESTED,
+                "2026-11-28T00:00:00Z",
+            ),
+            &tenant(),
+        )
         .expect("append other");
 
-        let first = log.list_after(&session_id("sess-1"), 0, 2).expect("page 1");
-        let second = log.list_after(&session_id("sess-1"), 2, 2).expect("page 2");
-        let isolated = log.list_after(&other, 0, 10).expect("other");
+        let first = log
+            .list_after(&session_id("sess-1"), 0, 2, &tenant())
+            .expect("page 1");
+        let second = log
+            .list_after(&session_id("sess-1"), 2, 2, &tenant())
+            .expect("page 2");
+        let isolated = log.list_after(&other, 0, 10, &tenant()).expect("other");
 
         assert_eq!(
             first.iter().map(|event| event.seq).collect::<Vec<_>>(),
@@ -282,7 +387,7 @@ mod tests {
         event.seq = 42;
         event.event_id = "caller-supplied".to_owned();
 
-        let stored = log.append(event).expect("append");
+        let stored = log.append(event, &tenant()).expect("append");
         assert_eq!(stored.seq, 1, "seq 以日志分配为准");
         assert_ne!(stored.event_id, "caller-supplied");
         assert!(stored.event_id.starts_with("evt-"));
@@ -293,7 +398,7 @@ mod tests {
         let db = TempDb::new("event-duplicate");
         let store = db.store();
         let log = SqliteEventLog::new(store.clone());
-        log.append(pending(event_type::RUN_STARTED))
+        log.append(pending(event_type::RUN_STARTED), &tenant())
             .expect("append");
 
         let result = store.with_connection(|connection| {
@@ -312,11 +417,14 @@ mod tests {
         let log = SqliteEventLog::new(db.store());
 
         let batch = log
-            .append_many(vec![
-                pending(event_type::SESSION_CREATED),
-                pending(event_type::MESSAGE_APPENDED),
-                pending(event_type::RUN_STARTED),
-            ])
+            .append_many(
+                vec![
+                    pending(event_type::SESSION_CREATED),
+                    pending(event_type::MESSAGE_APPENDED),
+                    pending(event_type::RUN_STARTED),
+                ],
+                &tenant(),
+            )
             .expect("append_many");
 
         assert_eq!(
@@ -335,10 +443,14 @@ mod tests {
                 event_type::RUN_STARTED
             ]
         );
-        assert_eq!(log.last_seq(&session_id("sess-1")).expect("last_seq"), 3);
+        assert_eq!(
+            log.last_seq(&session_id("sess-1"), &tenant())
+                .expect("last_seq"),
+            3
+        );
 
         let next = log
-            .append_many(vec![pending(event_type::RUN_COMPLETED)])
+            .append_many(vec![pending(event_type::RUN_COMPLETED)], &tenant())
             .expect("append_many again");
         assert_eq!(next[0].seq, 4, "批量与单条共用同一 seq 序列");
     }
@@ -353,7 +465,7 @@ mod tests {
             let log = Arc::clone(&log);
             handles.push(std::thread::spawn(move || {
                 for _ in 0..10 {
-                    log.append(pending(event_type::RUN_STARTED))
+                    log.append(pending(event_type::RUN_STARTED), &tenant())
                         .expect("append");
                 }
             }));
@@ -363,7 +475,7 @@ mod tests {
         }
 
         let events = log
-            .list_after(&session_id("sess-1"), 0, 100)
+            .list_after(&session_id("sess-1"), 0, 100, &tenant())
             .expect("list_after");
         assert_eq!(events.len(), 40, "并发写入不丢事件");
         assert_eq!(
@@ -405,7 +517,7 @@ mod tests {
         assert!(result.is_err(), "重复 ordinal 必须被唯一约束拦截");
 
         let reloaded = SqliteSessionRepository::new(store)
-            .load(&id)
+            .load(&id, &tenant())
             .expect("load")
             .expect("present");
         assert_eq!(reloaded.messages.len(), 2, "失败事务不得留下脏数据");

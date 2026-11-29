@@ -160,6 +160,14 @@ crates/dsh-http/src/compat/
 - 实现：在 `dsh-case` 的服务入口注入 `TenantContext`，Repository trait 方法签名增加 `tenant_id` 参数（0.2.2 的无租户调用传 `default`，保持兼容）。
 - 安全：跨租户访问一律 `A0404`（不泄露存在性）；集成测试断言跨租户不可见。
 
+**实现备注（P10，已落地）**
+
+- 租户提取优先级：API Key 映射（启用鉴权）→ `X-Tenant-Id`（未启用鉴权）→ `DSH_DEFAULT_TENANT`（默认 `default`）。鉴权启用时不再信任 `X-Tenant-Id`，避免越权切换租户。
+- `SessionRepository` 方法签名改为 `load(id, tenant)` / `list(tenant, limit)` / `owner(id)`（后者用于跨租户存在性判定）；历史 `NULL` 租户行统一用 `COALESCE(tenant,'default')` 归默认租户。
+- `EventLog` 的 `append/append_many/list_after/last_seq` 全部增加 `tenant` 参数；迁移 `0003-event-tenant` 为 `session_event` 增加租户列，并把唯一约束改为 `(session_id, tenant, seq)`，使同会话 ID 在不同租户下序号独立。
+- 指定 `sessionId` 但归属其它租户时，运行入口在新建前查询 `owner` 并返回 `not_found`，避免覆盖写。
+- 取消路径对在途会话（尚未落库）不强制租户校验，已落库会话按 `owner` 校验；跨租户取消返回 `not_found`。
+
 ### 4.3 CORS
 
 手写中间件（不引 tower-http）：对带 `Origin` 的请求回显 `Access-Control-Allow-Origin`、`Vary: Origin`，允许 `Content-Type, X-API-Key, Authorization, X-Tenant-Id, Last-Event-ID`；`OPTIONS` 直接 204。允许 origin 由 `DSH_CORS_ORIGINS` 配置，默认 `tauri://localhost,http://tauri.localhost,http://localhost:1420`。SSE 补充 `X-Accel-Buffering: no`。

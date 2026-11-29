@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use dsh_domain::EventLog;
-use dsh_types::{Error, ErrorCode, SessionEvent, SessionId};
+use dsh_types::{Error, ErrorCode, SessionEvent, SessionId, TenantId};
 use rusqlite::params;
 
 use super::{SqliteStore, next_event_id};
@@ -24,7 +24,7 @@ impl SqliteEventLog {
 }
 
 impl EventLog for SqliteEventLog {
-    fn append(&self, event: SessionEvent) -> Result<SessionEvent, Error> {
+    fn append(&self, event: SessionEvent, tenant: &TenantId) -> Result<SessionEvent, Error> {
         let payload = serde_json::to_string(&event.payload).map_err(|error| {
             Error::new(ErrorCode::Internal, format!("事件载荷序列化失败: {error}"))
         })?;
@@ -33,20 +33,23 @@ impl EventLog for SqliteEventLog {
         let seq = self.store.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
             let next: i64 = transaction.query_row(
-                "SELECT COALESCE(MAX(seq), 0) + 1 FROM session_event WHERE session_id = ?1",
-                params![event.session_id.as_str()],
+                "SELECT COALESCE(MAX(seq), 0) + 1 FROM session_event
+                 WHERE session_id = ?1 AND tenant = ?2",
+                params![event.session_id.as_str(), tenant.as_str()],
                 |row| row.get(0),
             )?;
             transaction.execute(
-                "INSERT INTO session_event (event_id, session_id, seq, type, timestamp, payload_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO session_event
+                    (event_id, session_id, seq, type, timestamp, payload_json, tenant)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
                     event_id,
                     event.session_id.as_str(),
                     next,
                     event.event_type,
                     event.timestamp,
-                    payload
+                    payload,
+                    tenant.as_str()
                 ],
             )?;
             transaction.commit()?;
@@ -60,8 +63,12 @@ impl EventLog for SqliteEventLog {
         })
     }
 
-    /// 批量追加：整批共用一次事务，`seq` 在同一会话内按入参顺序连续分配。
-    fn append_many(&self, events: Vec<SessionEvent>) -> Result<Vec<SessionEvent>, Error> {
+    /// 批量追加：整批共用一次事务，`seq` 在同一租户会话内按入参顺序连续分配。
+    fn append_many(
+        &self,
+        events: Vec<SessionEvent>,
+        tenant: &TenantId,
+    ) -> Result<Vec<SessionEvent>, Error> {
         if events.is_empty() {
             return Ok(Vec::new());
         }
@@ -84,8 +91,8 @@ impl EventLog for SqliteEventLog {
             {
                 let mut statement = transaction.prepare(
                     "INSERT INTO session_event
-                        (event_id, session_id, seq, type, timestamp, payload_json)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                        (event_id, session_id, seq, type, timestamp, payload_json, tenant)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 )?;
                 for (event, (event_id, payload)) in events.iter().zip(prepared.iter()) {
                     let key = event.session_id.as_str().to_owned();
@@ -94,8 +101,8 @@ impl EventLog for SqliteEventLog {
                         None => {
                             let max: i64 = transaction.query_row(
                                 "SELECT COALESCE(MAX(seq), 0) FROM session_event
-                                 WHERE session_id = ?1",
-                                params![event.session_id.as_str()],
+                                 WHERE session_id = ?1 AND tenant = ?2",
+                                params![event.session_id.as_str(), tenant.as_str()],
                                 |row| row.get(0),
                             )?;
                             max + 1
@@ -108,7 +115,8 @@ impl EventLog for SqliteEventLog {
                         next,
                         event.event_type,
                         event.timestamp,
-                        payload
+                        payload,
+                        tenant.as_str()
                     ])?;
                     seqs.push(next);
                 }
@@ -134,18 +142,24 @@ impl EventLog for SqliteEventLog {
         session_id: &SessionId,
         after_seq: u64,
         limit: usize,
+        tenant: &TenantId,
     ) -> Result<Vec<SessionEvent>, Error> {
         let rows = self.store.with_connection(|connection| {
             connection
                 .prepare(
                     "SELECT event_id, seq, type, timestamp, payload_json
                      FROM session_event
-                     WHERE session_id = ?1 AND seq > ?2
+                     WHERE session_id = ?1 AND tenant = ?2 AND seq > ?3
                      ORDER BY seq ASC
-                     LIMIT ?3",
+                     LIMIT ?4",
                 )?
                 .query_map(
-                    params![session_id.as_str(), after_seq as i64, limit as i64],
+                    params![
+                        session_id.as_str(),
+                        tenant.as_str(),
+                        after_seq as i64,
+                        limit as i64
+                    ],
                     |row| {
                         Ok((
                             row.get::<_, String>(0)?,
@@ -179,11 +193,12 @@ impl EventLog for SqliteEventLog {
             .collect()
     }
 
-    fn last_seq(&self, session_id: &SessionId) -> Result<u64, Error> {
+    fn last_seq(&self, session_id: &SessionId, tenant: &TenantId) -> Result<u64, Error> {
         let seq: i64 = self.store.with_connection(|connection| {
             connection.query_row(
-                "SELECT COALESCE(MAX(seq), 0) FROM session_event WHERE session_id = ?1",
-                params![session_id.as_str()],
+                "SELECT COALESCE(MAX(seq), 0) FROM session_event
+                 WHERE session_id = ?1 AND tenant = ?2",
+                params![session_id.as_str(), tenant.as_str()],
                 |row| row.get(0),
             )
         })?;

@@ -91,6 +91,12 @@ fn bearer_header(value: &str) -> HeaderMap {
     headers
 }
 
+fn tenant_header(value: &str) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert("x-tenant-id", value.parse().expect("header value"));
+    headers
+}
+
 const MESSAGE_BODY: &str = r#"{"agentId":"agent-1","content":[{"type":"text","text":"hi"}]}"#;
 
 // ── 鉴权（P9） ──────────────────────────────────────────────────────────
@@ -338,6 +344,62 @@ async fn cross_tenant_cancel_returns_not_found() {
         request(app, "POST", "/api/agent/cancel", key_header("k2"), &body).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{json}");
     assert_eq!(json["code"], "not_found", "{json}");
+}
+
+#[tokio::test]
+async fn tenant_header_isolates_desktop_sessions_without_auth() {
+    // 未配置 key 时，`X-Tenant-Id` 决定租户；缺失归 default。
+    let app = app_with_auth(AuthConfig::default());
+    let (status, _h, json) = request(
+        app.clone(),
+        "POST",
+        "/api/agent/message",
+        tenant_header("tenant-a"),
+        MESSAGE_BODY,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let session_id = json["sessionId"].as_str().expect("session id").to_owned();
+
+    let (status, _h, json) = request(
+        app.clone(),
+        "GET",
+        "/api/harness/console/sessions",
+        tenant_header("tenant-a"),
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let session_ids: Vec<&str> = json["data"]
+        .as_array()
+        .expect("array")
+        .iter()
+        .filter_map(|entry| entry["sessionId"].as_str())
+        .collect();
+    assert!(session_ids.contains(&session_id.as_str()), "{json}");
+
+    // 其它租户既看不到会话列表，也读不到消息（A0404）。
+    let (status, _h, json) = request(
+        app.clone(),
+        "GET",
+        "/api/harness/console/sessions",
+        tenant_header("tenant-b"),
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["data"], serde_json::json!([]), "{json}");
+
+    let (status, _h, json) = request(
+        app,
+        "GET",
+        &format!("/api/harness/console/sessions/{session_id}/messages"),
+        tenant_header("tenant-b"),
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{json}");
+    assert_eq!(json["code"], "A0404", "{json}");
 }
 
 // ── 桌面兼容面（P2） ─────────────────────────────────────────────────────

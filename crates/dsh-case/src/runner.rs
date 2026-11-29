@@ -250,10 +250,14 @@ impl AgentService {
         registration.set_status(RunStatus::Running);
         let mut signal = registration.signal();
 
+        // 未启用鉴权时（tenant=None）归默认租户，保证存储查询条件始终具体。
+        let tenant = Some(request.tenant.clone().unwrap_or_else(default_tenant));
         let mut events = EventBuffer::new(session_id.clone());
 
-        let tenant = request.tenant.clone();
-        let (mut session, is_new) = match self.load_session(&session_id).await? {
+        let (mut session, is_new) = match self
+            .load_session(&session_id, tenant.as_ref().expect("tenant set"))
+            .await?
+        {
             Some(session) if session_owned_by(&session, tenant.as_ref()) => (session, false),
             Some(_) => {
                 // 会话存在但不归属当前租户：按不存在处理，避免泄漏存在性。
@@ -267,6 +271,21 @@ impl AgentService {
                 true,
             ),
         };
+        // 指定 sessionId 但归属其它租户：load 已按租户过滤，这里再查全局归属，
+        // 避免把跨租户会话当成新会话覆盖写入。
+        if is_new && request.session_id.is_some() {
+            let sessions = Arc::clone(&self.sessions);
+            let lookup = session_id.clone();
+            if block_on_store(move || sessions.owner(&lookup))
+                .await?
+                .is_some()
+            {
+                return Err(Error::new(
+                    ErrorCode::NotFound,
+                    format!("session not found: {session_id}"),
+                ));
+            }
+        }
         if is_new {
             events.push(
                 event_type::SESSION_CREATED,
@@ -299,7 +318,13 @@ impl AgentService {
         );
 
         // 事务 1：会话创建、用户消息与运行开始
-        self.flush_events(events.take(), sink, &trace_id).await;
+        self.flush_events(
+            events.take(),
+            tenant.as_ref().expect("tenant set"),
+            sink,
+            &trace_id,
+        )
+        .await;
 
         let mut text = String::new();
         let mut records: Vec<ToolCallRecord> = Vec::new();
@@ -656,10 +681,10 @@ impl AgentService {
         offset: usize,
     ) -> Result<Vec<Session>, Error> {
         let sessions = Arc::clone(&self.sessions);
-        let tenant_owned = tenant.cloned();
+        let tenant_owned = tenant.cloned().unwrap_or_else(default_tenant);
         // 端口只有 limit：多取 offset 条后在内存中跳过，避免为分页扩展存储 trait。
         let fetch = limit.saturating_add(offset);
-        let mut all = block_on_store(move || sessions.list(tenant_owned.as_ref(), fetch)).await?;
+        let mut all = block_on_store(move || sessions.list(&tenant_owned, fetch)).await?;
         all.drain(..offset.min(all.len()));
         Ok(all)
     }
@@ -672,8 +697,8 @@ impl AgentService {
     ) -> Result<Option<Session>, Error> {
         let sessions = Arc::clone(&self.sessions);
         let lookup = id.clone();
-        let session = block_on_store(move || sessions.load(&lookup)).await?;
-        Ok(session.filter(|session| session_owned_by(session, tenant)))
+        let tenant_owned = tenant.cloned().unwrap_or_else(default_tenant);
+        block_on_store(move || sessions.load(&lookup, &tenant_owned)).await
     }
 
     /// 读取会话事件分页。
@@ -688,10 +713,13 @@ impl AgentService {
     ) -> Result<Vec<SessionEvent>, Error> {
         let sessions = Arc::clone(&self.sessions);
         let lookup = session_id.clone();
-        let owned = block_on_store(move || sessions.load(&lookup))
-            .await?
-            .map(|session| session_owned_by(&session, tenant))
-            .unwrap_or(false);
+        let tenant_owned = tenant.cloned().unwrap_or_else(default_tenant);
+        let owned = block_on_store({
+            let tenant_owned = tenant_owned.clone();
+            move || sessions.load(&lookup, &tenant_owned)
+        })
+        .await?
+        .is_some();
         if !owned {
             return Err(Error::new(
                 ErrorCode::NotFound,
@@ -701,14 +729,19 @@ impl AgentService {
 
         let log = Arc::clone(&self.events);
         let target = session_id.clone();
-        block_on_store(move || log.list_after(&target, after_seq, limit)).await
+        block_on_store(move || log.list_after(&target, after_seq, limit, &tenant_owned)).await
     }
 
     /// 读取会话；不存在的会话返回 `None`。
-    async fn load_session(&self, session_id: &SessionId) -> Result<Option<Session>, Error> {
+    async fn load_session(
+        &self,
+        session_id: &SessionId,
+        tenant: &TenantId,
+    ) -> Result<Option<Session>, Error> {
         let sessions = Arc::clone(&self.sessions);
         let session_id = session_id.clone();
-        block_on_store(move || sessions.load(&session_id)).await
+        let tenant = tenant.clone();
+        block_on_store(move || sessions.load(&session_id, &tenant)).await
     }
 
     /// 保存会话投影；失败只记日志，不影响运行结论。
@@ -731,6 +764,7 @@ impl AgentService {
     async fn flush_events(
         &self,
         events: Vec<SessionEvent>,
+        tenant: &TenantId,
         sink: &dyn EventSink,
         trace_id: &Option<String>,
     ) {
@@ -738,7 +772,8 @@ impl AgentService {
             return;
         }
         let log = Arc::clone(&self.events);
-        if let Err(error) = block_on_store(move || log.append_many(events)).await {
+        let tenant = tenant.clone();
+        if let Err(error) = block_on_store(move || log.append_many(events, &tenant)).await {
             tracing::warn!(
                 code = error.code().as_str(),
                 reason = error.message(),
@@ -818,8 +853,10 @@ impl AgentService {
         }
 
         self.persist(session, messages).await;
+        let tenant = session.tenant.clone().unwrap_or_else(default_tenant);
         // 事务 2：工具调用、助手消息与终态
-        self.flush_events(events.take(), sink, trace_id).await;
+        self.flush_events(events.take(), &tenant, sink, trace_id)
+            .await;
 
         outcome(
             run_id,
@@ -842,7 +879,7 @@ impl AgentService {
         agent_id: &AgentId,
         tenant: Option<&TenantId>,
     ) -> Result<RunStatus, Error> {
-        if tenant.is_some() {
+        if let Some(tenant) = tenant {
             let target = run_id
                 .cloned()
                 .or_else(|| self.runs.last_run_for_agent(agent_id));
@@ -850,15 +887,16 @@ impl AgentService {
                 if let Some(session_id) = self.runs.session_of_run(&target_run) {
                     let sessions = Arc::clone(&self.sessions);
                     let lookup = session_id.clone();
-                    let owned = block_on_store(move || sessions.load(&lookup))
-                        .await?
-                        .map(|session| session_owned_by(&session, tenant))
-                        .unwrap_or(false);
-                    if !owned {
-                        return Err(Error::new(
-                            ErrorCode::NotFound,
-                            format!("run not found: {target_run}"),
-                        ));
+                    // 在途会话尚未落库时 `owner` 为 None，交由 run 注册表判定；
+                    // 已落库会话按全局归属校验，跨租户一律 not_found。
+                    let owner = block_on_store(move || sessions.owner(&lookup)).await?;
+                    if let Some(owner) = owner {
+                        if owner != *tenant {
+                            return Err(Error::new(
+                                ErrorCode::NotFound,
+                                format!("run not found: {target_run}"),
+                            ));
+                        }
                     }
                 }
             }
@@ -1369,6 +1407,11 @@ mod tests {
         Arc::new(registry)
     }
 
+    fn test_tenant() -> &'static TenantId {
+        static TENANT: std::sync::OnceLock<TenantId> = std::sync::OnceLock::new();
+        TENANT.get_or_init(|| TenantId::parse("default").expect("default tenant"))
+    }
+
     fn service_with_log(
         model: Arc<dyn ModelPort>,
         max_steps: usize,
@@ -1674,7 +1717,7 @@ mod tests {
             .expect("second");
         assert_eq!(first.session_id, second.session_id);
         let session = sessions
-            .load(&second.session_id)
+            .load(&second.session_id, test_tenant())
             .expect("load")
             .expect("session");
         assert_eq!(session.messages.len(), 4);
@@ -1791,7 +1834,9 @@ mod tests {
             .await
             .expect("run");
 
-        let events = log.list_after(&outcome.session_id, 0, 100).expect("list");
+        let events = log
+            .list_after(&outcome.session_id, 0, 100, test_tenant())
+            .expect("list");
         let types: Vec<&str> = events
             .iter()
             .map(|event| event.event_type.as_str())
@@ -1827,7 +1872,11 @@ mod tests {
         struct FailingLog;
 
         impl EventLog for FailingLog {
-            fn append(&self, _event: SessionEvent) -> Result<SessionEvent, Error> {
+            fn append(
+                &self,
+                _event: SessionEvent,
+                _tenant: &TenantId,
+            ) -> Result<SessionEvent, Error> {
                 Err(Error::new(
                     ErrorCode::StorageUnavailable,
                     "event log unavailable",
@@ -1839,11 +1888,12 @@ mod tests {
                 _session_id: &SessionId,
                 _after_seq: u64,
                 _limit: usize,
+                _tenant: &TenantId,
             ) -> Result<Vec<SessionEvent>, Error> {
                 Ok(Vec::new())
             }
 
-            fn last_seq(&self, _session_id: &SessionId) -> Result<u64, Error> {
+            fn last_seq(&self, _session_id: &SessionId, _tenant: &TenantId) -> Result<u64, Error> {
                 Ok(0)
             }
         }
@@ -1877,13 +1927,21 @@ mod tests {
         }
 
         impl EventLog for CountingLog {
-            fn append(&self, event: SessionEvent) -> Result<SessionEvent, Error> {
-                self.inner.append(event)
+            fn append(
+                &self,
+                event: SessionEvent,
+                tenant: &TenantId,
+            ) -> Result<SessionEvent, Error> {
+                self.inner.append(event, tenant)
             }
 
-            fn append_many(&self, events: Vec<SessionEvent>) -> Result<Vec<SessionEvent>, Error> {
+            fn append_many(
+                &self,
+                events: Vec<SessionEvent>,
+                tenant: &TenantId,
+            ) -> Result<Vec<SessionEvent>, Error> {
                 self.batches.fetch_add(1, Ordering::Relaxed);
-                self.inner.append_many(events)
+                self.inner.append_many(events, tenant)
             }
 
             fn list_after(
@@ -1891,12 +1949,13 @@ mod tests {
                 session_id: &SessionId,
                 after_seq: u64,
                 limit: usize,
+                tenant: &TenantId,
             ) -> Result<Vec<SessionEvent>, Error> {
-                self.inner.list_after(session_id, after_seq, limit)
+                self.inner.list_after(session_id, after_seq, limit, tenant)
             }
 
-            fn last_seq(&self, session_id: &SessionId) -> Result<u64, Error> {
-                self.inner.last_seq(session_id)
+            fn last_seq(&self, session_id: &SessionId, tenant: &TenantId) -> Result<u64, Error> {
+                self.inner.last_seq(session_id, tenant)
             }
         }
 
@@ -1922,7 +1981,7 @@ mod tests {
         );
         assert_eq!(
             log.inner
-                .list_after(&outcome.session_id, 0, 100)
+                .list_after(&outcome.session_id, 0, 100, test_tenant())
                 .expect("list")
                 .len(),
             8,
@@ -2070,7 +2129,7 @@ mod tests {
         assert_eq!(first[1].1, "hi");
 
         let session = sessions
-            .load(&outcome.session_id)
+            .load(&outcome.session_id, test_tenant())
             .expect("load")
             .expect("session");
         assert!(

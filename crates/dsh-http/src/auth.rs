@@ -496,18 +496,35 @@ fn is_exempt(method: &axum::http::Method, path: &str) -> bool {
         && (path == routes::HEALTH || path == routes::CONFIG_EFFECTIVE)
 }
 
-/// 全局鉴权中间件：未启用则放行并写入空租户；启用则校验 key 并注入租户上下文。
+/// 从请求头提取可选租户：`X-Tenant-Id`（仅未启用鉴权的 External 场景生效）。
+fn extract_tenant(headers: &HeaderMap) -> Option<TenantId> {
+    headers
+        .get("x-tenant-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .and_then(|value| TenantId::parse(value).ok())
+}
+
+/// 全局鉴权中间件：未启用则放行并写入租户上下文；启用则校验 key 并注入租户。
+///
+/// 租户来源优先级：API Key 映射（启用鉴权）→ `X-Tenant-Id`（未启用鉴权）→
+/// `DSH_DEFAULT_TENANT`（默认 `default`）。
 pub async fn require_auth(
     State(state): State<AppState>,
     mut request: axum::http::Request<axum::body::Body>,
     next: Next,
 ) -> Response {
     if !state.auth.enabled() {
-        request.extensions_mut().insert(TenantContext(None));
+        let tenant =
+            extract_tenant(request.headers()).unwrap_or_else(|| state.default_tenant.clone());
+        request.extensions_mut().insert(TenantContext(Some(tenant)));
         return next.run(request).await;
     }
     if is_exempt(request.method(), request.uri().path()) {
-        request.extensions_mut().insert(TenantContext(None));
+        request
+            .extensions_mut()
+            .insert(TenantContext(Some(state.default_tenant.clone())));
         return next.run(request).await;
     }
     match extract_key(request.headers()).and_then(|key| state.auth.resolve(&key)) {

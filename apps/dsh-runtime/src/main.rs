@@ -157,6 +157,7 @@ async fn run(overrides: cli::Overrides) -> Result<(), String> {
     let mut state = AppState::new(Arc::clone(&service))
         .with_stream_budget(config.stream_budget_bytes)
         .with_auth(auth)
+        .with_default_tenant(config.default_tenant.clone())
         .with_cors_origins(config.cors_origins.clone())
         .with_compat_strict(config.compat_strict)
         .with_workspace_root(config.workspace_root.clone())
@@ -181,6 +182,7 @@ async fn run(overrides: cli::Overrides) -> Result<(), String> {
         plugins = plugin_count,
         api_key_set = auth_enabled,
         api_key_count = auth_key_count,
+        default_tenant = %config.default_tenant,
         desktop_compat = true,
         compat_strict = config.compat_strict,
         tool_policy_rules = policy.snapshot().rules.len(),

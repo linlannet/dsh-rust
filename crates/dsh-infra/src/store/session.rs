@@ -22,15 +22,15 @@ impl SqliteSessionRepository {
 }
 
 impl SessionRepository for SqliteSessionRepository {
-    fn load(&self, id: &SessionId) -> Result<Option<Session>, Error> {
+    fn load(&self, id: &SessionId, tenant: &TenantId) -> Result<Option<Session>, Error> {
         // 闭包内只做 rusqlite 操作（返回 rusqlite::Result）；Error 解码放到闭包外。
         let raw = self.store.with_connection(|connection| {
             let head = connection
                 .prepare(
                     "SELECT title, active_run_id, tenant, created_at, updated_at \
-                     FROM session WHERE id = ?1",
+                     FROM session WHERE id = ?1 AND COALESCE(tenant, 'default') = ?2",
                 )?
-                .query_row([id.as_str()], |row| {
+                .query_row(params![id.as_str(), tenant.as_str()], |row| {
                     Ok((
                         row.get::<_, Option<String>>(0)?,
                         row.get::<_, Option<String>>(1)?,
@@ -95,7 +95,13 @@ impl SessionRepository for SqliteSessionRepository {
 
         let timestamp = now_rfc3339();
         let active_run = session.active_run.as_ref().map(|id| id.as_str().to_owned());
-        let tenant = session.tenant.as_ref().map(|id| id.as_str().to_owned());
+        // 无租户上下文的历史调用归默认租户，与查询侧 COALESCE 保持一致。
+        let tenant = session
+            .tenant
+            .clone()
+            .unwrap_or_else(|| TenantId::parse("default").expect("default tenant id is valid"))
+            .as_str()
+            .to_owned();
         let session_id = session.id.as_str().to_owned();
 
         self.store.with_connection(|connection| {
@@ -136,15 +142,15 @@ impl SessionRepository for SqliteSessionRepository {
         })
     }
 
-    fn list(&self, tenant: Option<&TenantId>, limit: usize) -> Result<Vec<Session>, Error> {
-        let tenant_value = tenant.map(|id| id.as_str().to_owned());
+    fn list(&self, tenant: &TenantId, limit: usize) -> Result<Vec<Session>, Error> {
+        let tenant_value = tenant.as_str().to_owned();
         let limit = limit as i64;
         // 闭包内只做 rusqlite 操作：先取会话头（含租户过滤与排序），再取每个会话的原始消息行。
         let raw = self.store.with_connection(|connection| {
             let mut heads = connection.prepare(
                 "SELECT id, title, active_run_id, tenant, created_at, updated_at
                  FROM session
-                 WHERE (?1 IS NULL OR tenant = ?1)
+                 WHERE COALESCE(tenant, 'default') = ?1
                  ORDER BY updated_at DESC
                  LIMIT ?2",
             )?;
@@ -218,6 +224,24 @@ impl SessionRepository for SqliteSessionRepository {
                 },
             )
             .collect()
+    }
+
+    fn owner(&self, id: &SessionId) -> Result<Option<TenantId>, Error> {
+        let raw: Option<Option<String>> = self.store.with_connection(|connection| {
+            connection
+                .query_row(
+                    "SELECT tenant FROM session WHERE id = ?1",
+                    [id.as_str()],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .optional()
+        })?;
+        match raw {
+            None => Ok(None),
+            Some(value) => Ok(Some(parse_tenant(value)?.unwrap_or_else(|| {
+                TenantId::parse("default").expect("default tenant id is valid")
+            }))),
+        }
     }
 }
 

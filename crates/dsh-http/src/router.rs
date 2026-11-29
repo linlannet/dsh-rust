@@ -47,6 +47,8 @@ pub struct AppState {
     pub plugin_admin_token: Option<String>,
     /// API Key 鉴权与租户映射；空配置表示未启用鉴权（向后兼容 0.2.2）。
     pub auth: AuthConfig,
+    /// 缺省租户（`DSH_DEFAULT_TENANT`），用于无租户上报的请求。
+    pub default_tenant: dsh_types::TenantId,
     /// CORS 允许的 Origin 白名单；为空表示回显任意 Origin（本机桌面场景）。
     pub cors_origins: Vec<String>,
     /// 兼容面严格模式：未实现端点返回 404 而非降级响应。
@@ -68,6 +70,8 @@ impl AppState {
             plugins: None,
             plugin_admin_token: None,
             auth: AuthConfig::default(),
+            default_tenant: dsh_types::TenantId::parse("default")
+                .expect("default tenant id is valid"),
             cors_origins: Vec::new(),
             compat_strict: false,
             agent_runs: Arc::new(Mutex::new(HashMap::new())),
@@ -96,6 +100,12 @@ impl AppState {
     /// 配置 API Key 鉴权与多租户映射。
     pub fn with_auth(mut self, auth: AuthConfig) -> Self {
         self.auth = auth;
+        self
+    }
+
+    /// 配置缺省租户（`DSH_DEFAULT_TENANT`）。
+    pub fn with_default_tenant(mut self, tenant: dsh_types::TenantId) -> Self {
+        self.default_tenant = tenant;
         self
     }
 

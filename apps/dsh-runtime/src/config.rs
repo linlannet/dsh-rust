@@ -72,6 +72,8 @@ pub struct Config {
     pub api_keys: Option<String>,
     /// API Key 受限文件（每行 `key[:tenant]`）；运行期增删会回写该文件。
     pub api_keys_file: Option<PathBuf>,
+    /// 缺省租户（`DSH_DEFAULT_TENANT`），无租户上报时归属该租户。
+    pub default_tenant: dsh_types::TenantId,
     /// CORS 允许的 Origin 白名单；为空表示回显任意 Origin（本机桌面场景）。
     pub cors_origins: Vec<String>,
     /// 兼容面严格模式：未实现端点返回 404 而非降级响应。
@@ -176,6 +178,12 @@ impl Config {
             .or_else(|| optional_env("DSH_API_KEY"));
         let api_keys = optional_env("DSH_API_KEYS");
         let api_keys_file = optional_env("DSH_API_KEYS_FILE").map(PathBuf::from);
+        let default_tenant = match optional_env("DSH_DEFAULT_TENANT") {
+            None => dsh_types::TenantId::parse("default").expect("default tenant id is valid"),
+            Some(value) => dsh_types::TenantId::parse(value).map_err(|error| {
+                format!("DSH_DEFAULT_TENANT must be a valid tenant id: {error}")
+            })?,
+        };
         let cors_origins: Vec<String> = env_or("DSH_CORS_ORIGINS", "")
             .split(',')
             .map(str::trim)
@@ -222,6 +230,7 @@ impl Config {
             api_key,
             api_keys,
             api_keys_file,
+            default_tenant,
             cors_origins,
             compat_strict,
             tool_policy,
