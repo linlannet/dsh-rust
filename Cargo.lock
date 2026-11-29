@@ -154,7 +154,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-case"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "dsh-domain",
  "dsh-infra",
@@ -166,19 +166,20 @@ dependencies = [
 
 [[package]]
 name = "dsh-domain"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "dsh-types",
 ]
 
 [[package]]
 name = "dsh-http"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "axum",
  "dsh-case",
  "dsh-domain",
  "dsh-infra",
+ "dsh-plugin-host",
  "dsh-types",
  "futures-util",
  "serde",
@@ -190,7 +191,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-infra"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "dsh-domain",
  "dsh-types",
@@ -202,13 +203,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "dsh-plugin-host"
+version = "0.2.2"
+dependencies = [
+ "dsh-domain",
+ "dsh-types",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "dsh-runtime"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "dsh-case",
  "dsh-domain",
  "dsh-http",
  "dsh-infra",
+ "dsh-plugin-host",
  "dsh-types",
  "serde_json",
  "tokio",
@@ -218,7 +232,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-types"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "serde",
  "serde_json",

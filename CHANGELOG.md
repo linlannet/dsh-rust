@@ -2,6 +2,38 @@
 
 > 各版本详情见 `docs/<version>/release-v<version>-development-notes.md`；以下按 crate 与工程项记录变更。
 
+## 版本号：0.2.2
+- 更新日期：2026-11-29
+- 详情：docs/0.2.2/release-v0.2.2-development-notes.md
+- 契约版本：1.0.0-draft.1（独立于产品版本）
+
+- **新增**：
+  - **插件宿主**：新增 workspace 成员 `dsh-plugin-host`，通过 stdio 上的换行分隔 JSON-RPC 2.0 驱动外部宿主进程；协议版本 `1.0.0`，握手校验 `protocolVersion` 并发送 `notifications/initialized`
+  - **生命周期**：`plugin.install` → `plugin.activate` → `plugin.deactivate` → `plugin.status`；本地状态机 `installed/active/inactive/failed`，重复 `activate`/`deactivate` 幂等，`failed` 只能重新 `install` 恢复
+  - **工具桥**：宿主工具以 `plugin__{pluginId}__{toolName}` 前缀注册进 `ToolRegistry`；停用即注销；同名冲突跳过并告警；单宿主在途上限 8（`Semaphore`）
+  - **Hook**：`ToolHook` 端口 + `PluginHook`，PRE/POST 映射 `hooks/invoke`；超时（默认 2s）/故障 fail-open 为放行；`deny` 短路不执行工具、返回 `conflict`
+  - **提示词**：`PromptSource` 端口 + `PromptSet`；宿主 `prompts/register` 通知经 mpsc 转发，按 `(order, 注册序)` 拼接，单段 32 KiB、总量 128 KiB 于字符边界截断；system 消息注入模型请求但不写入会话
+  - **崩溃退避重启**：1s/2s/4s/8s/16s→30s 封顶，连续失败 5 次停止；重启后 `plugin.status` 对账恢复工具
+  - **HTTP 管理端点**：`POST /api/harness/plugins/install`、`GET /api/harness/plugins`、`POST /api/harness/plugins/{pluginId}/deactivate`；token 或回环限制
+  - **配置**：`DSH_PLUGIN_HOST_CMD`、`DSH_PLUGIN_HOST_ARGS`、`DSH_PLUGIN_ROOT`、`DSH_PLUGIN_TOOL_TIMEOUT_MS`、`DSH_PLUGIN_HOST_START_TIMEOUT_MS`、`DSH_PLUGIN_ADMIN_TOKEN`
+- **更新**：
+  - workspace 版本 `0.2.1` → `0.2.2`
+  - `dsh-domain`：`ToolRegistry` 由 `dsh-case` 上移并内部 `Mutex` 化（`register`/`unregister` 取 `&self`）；新增 `PromptSource` 端口
+  - `dsh-case`：`execute_tool` 改为「PRE Hook → 执行（`call_async` 优先，回退 `spawn_blocking`）→ POST Hook」；`AgentService` 新增 `with_prompt_source`/`with_tool_hook`
+  - `dsh-http`：`AppState` 新增 `plugins`、`plugin_admin_token`；`serve` 改用 `into_make_service_with_connect_info`
+  - `dsh-runtime`：可选宿主启动、监督器、关闭编排（停用 → shutdown → 5s → 强杀）；启动日志新增 `plugin_host=`/`plugin_root=`/`plugins=`
+- **质量**：
+  - `cargo test --workspace --all-features` 140 passed
+  - `cargo clippy --workspace --all-targets --all-features -- -D warnings` 通过
+  - 契约校验 33 schema / 70 refs / 14 fixtures / 0 warnings；`--check` 无差异
+  - 新增 `dsh-plugin-host` 单测与集成测试 20 个，含真实 MockHost 子进程全链路与重启对账
+- **破坏性变更**：
+  - `Tool` 新增默认方法 `call_async`（返回 `None`，同步工具行为不变）
+  - `AppState` 增加 `plugins`、`plugin_admin_token` 字段（`dsh-http`）
+  - `ToolRegistry::register` 由 `&mut self` 改为 `&self`（不再需要 `let mut registry`）
+  - 新增依赖 `tokio` 特性 `io-std`（仅 MockHost）与 workspace 成员 `dsh-plugin-host`
+- **已知限制**：DeepSeek 未真实联调；插件事件只记日志不进 SSE；插件宿主需部署方提供，仓库仅含 MockHost；管理端点本版无 `unauthorized` 错误码（沿用 `invalid_request`）；MVP 无审批与多租户
+
 ## 版本号：0.2.1
 - 更新日期：2026-11-28
 - 详情：docs/0.2.1/release-v0.2.1-development-notes.md

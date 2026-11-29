@@ -8,7 +8,7 @@
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](./LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-1.85%2B-orange.svg)](#6-技术栈)
 [![Edition](https://img.shields.io/badge/edition-2024-blue.svg)](#6-技术栈)
-[![Version](https://img.shields.io/badge/version-0.2.1-blue.svg)](#9-路线图)
+[![Version](https://img.shields.io/badge/version-0.2.2-blue.svg)](#9-路线图)
 
 ---
 
@@ -16,7 +16,7 @@
 
 基于 DeepSeek Harness 的 **Rust 版本实现**，目标是**一切皆插件**的 Rust 复刻，并持续迭代跟踪参考源与 Java 版的动态演进。
 
-当前版本 `0.2.1` 在 0.2.0 的可运行闭环之上补齐**持久化与回放**：会话与事件落 SQLite，进程重启后续跑同一会话，事件可按 `seq` 分页回放；流式输出有字节预算兜底。
+当前版本 `0.2.2` 在 0.2.1 的持久化之上接入**插件宿主**：通过 stdio JSON-RPC 驱动外部进程，插件可贡献工具、提示词与工具 Hook；宿主崩溃按退避自动重启。
 
 - **端口**：`127.0.0.1:8090`（默认，可通过 `DSH_BIND_ADDR` 修改）
 - **契约版本**：`1.0.0-draft.1`（与产品版本独立，见 `contracts/VERSION`）
@@ -46,7 +46,7 @@
 
 ## 1. 项目介绍
 
-dsh-rust 用 Rust 复刻 DeepSeek Harness 的核心形态。0.2.1 交付：
+dsh-rust 用 Rust 复刻 DeepSeek Harness 的核心形态。0.2.2 交付：
 
 - **可运行 HTTP 服务**：健康检查、阻塞消息、SSE 流式、取消、会话事件回放五个端点。
 - **ReAct 最小闭环**：模型推理 → 工具调用 → 工具结果回填 → 再推理 → 终止；默认步数上限 8。
@@ -54,9 +54,11 @@ dsh-rust 用 Rust 复刻 DeepSeek Harness 的核心形态。0.2.1 交付：
 - **事件回放**：`session.created`/`message.appended`/`run.started`/`tool.*`/`run.*` 六类事件，按 `seq` 分页读取。
 - **模型双轨**：FakeModel（默认，可脚本化）与 DeepSeek Chat Completions 适配器（feature `deepseek`）。
 - **内置工具**：`echo`、`clock`、`read_file`（工作区沙箱、UTF-8、256 KiB 上限、5s 超时）。
+- **插件宿主**：`dsh-plugin-host` 以 stdio JSON-RPC 驱动外部宿主；插件工具以 `plugin__{id}__{name}` 前缀注册，支持提示词与 PRE/POST Hook，崩溃按 1s→30s 退避重启。
+- **插件管理端点**：`POST /plugins/install`（安装即激活）、`GET /plugins`（状态 + `hostAvailable`）、`POST /plugins/{pluginId}/deactivate`（幂等停用）。
 - **契约对齐**：SSE 事件 `chunk`/`tool_call`/`done`/`error`；seq 递增、单终态、keepalive 不占 seq；输出超预算以 `stream_budget_exceeded` 收尾。
 
-本版本**不包含**：插件宿主、审批、鉴权、多租户。对应能力见 `docs/0.2.1/spec.md` §8。
+本版本**不包含**：审批与权限矩阵、鉴权体系、多租户；插件事件只记日志不进 SSE。对应能力见 `docs/0.2.2/spec.md`。
 
 ---
 
@@ -78,7 +80,7 @@ cargo run -p dsh-runtime
 默认以 FakeModel 启动，监听 `127.0.0.1:8090`：
 
 ```text
-INFO dsh_runtime: dsh-runtime starting bind=127.0.0.1:8090 model="fake" store="sqlite" db=./data/dsh-rust.db tools=3 stream_budget_bytes=8388608 contract="1.0.0-draft.1" version="0.2.1"
+INFO dsh_runtime: dsh-runtime starting bind=127.0.0.1:8090 model="fake" store="sqlite" db=./data/dsh-rust.db tools=3 stream_budget_bytes=8388608 plugin_host="disabled" plugin_root=./plugins plugins=0 contract="1.0.0-draft.1" version="0.2.2"
 ```
 
 ### 2.3 调用示例
@@ -125,6 +127,12 @@ curl -s 'http://127.0.0.1:8090/api/sessions/sess-xxx/events?afterSeq=0&limit=200
 | `DSH_STORE` | `sqlite` | `sqlite` / `memory`；`memory` 为回滚通道 |
 | `DSH_DB_PATH` | `./data/dsh-rust.db` | 数据库路径，目录不存在则创建 |
 | `DSH_STREAM_BUDGET_BYTES` | `8388608` | 单 run SSE 字节预算 |
+| `DSH_PLUGIN_HOST_CMD` | 空 | 宿主可执行文件；不配置则不启动宿主 |
+| `DSH_PLUGIN_HOST_ARGS` | 空 | 宿主参数，空白分隔、按数组传递 |
+| `DSH_PLUGIN_ROOT` | `./plugins` | 插件安装路径白名单根 |
+| `DSH_PLUGIN_TOOL_TIMEOUT_MS` | `30000` | 插件工具调用超时 |
+| `DSH_PLUGIN_HOST_START_TIMEOUT_MS` | `10000` | 宿主握手超时 |
+| `DSH_PLUGIN_ADMIN_TOKEN` | 空 | 管理端点 token；未配置仅允许回环 |
 
 启用 DeepSeek：
 
@@ -150,6 +158,7 @@ node contracts/tools/generate-openapi.mjs --check
 apps/dsh-runtime        配置、装配、axum::serve、优雅关闭
         │
         ├── dsh-http       路由、DTO、错误映射、SSE 编码、traceId
+        ├── dsh-plugin-host  宿主传输、生命周期、工具桥、Hook、提示词、退避重启
         ├── dsh-case       ReAct 循环、ToolRegistry、RunRegistry、EventSink
         │        │
         │        └── dsh-domain   Session、ModelPort、Tool、RunEvent
@@ -158,7 +167,7 @@ apps/dsh-runtime        配置、装配、axum::serve、优雅关闭
         └── dsh-infra      FakeModel/DeepSeek、内置工具、文件沙箱、内存存储
 ```
 
-依赖方向固定为 `http → case → domain → types`，`infra → domain`；`dsh-types` 不依赖其它 workspace crate。
+依赖方向固定为 `http → case → domain → types`，`infra → domain`，`plugin-host → domain → types`；`dsh-types` 不依赖其它 workspace crate。
 
 | crate | 职责 |
 | --- | --- |
@@ -167,6 +176,7 @@ apps/dsh-runtime        配置、装配、axum::serve、优雅关闭
 | `dsh-case` | ReAct 编排、工具注册、运行注册与取消、事件输出 |
 | `dsh-http` | Axum 路由、DTO、错误映射、SSE 编码 |
 | `dsh-infra` | 模型适配器、内置工具、沙箱、内存实现 |
+| `dsh-plugin-host` | 宿主进程/stdio JSON-RPC、插件生命周期、插件工具、Hook、提示词、退避重启 |
 | `apps/dsh-runtime` | 可执行入口与配置装配 |
 
 ---
@@ -180,6 +190,9 @@ apps/dsh-runtime        配置、装配、axum::serve、优雅关闭
 | POST | `/api/agent/stream` | SSE 流式输出 |
 | POST | `/api/agent/cancel` | 按 `runId` 或 `agentId` 取消 |
 | GET | `/api/sessions/{sessionId}/events` | 按 `seq` 分页回放会话事件（`afterSeq`/`limit`） |
+| POST | `/api/harness/plugins/install` | 安装并激活插件，返回插件状态 |
+| GET | `/api/harness/plugins` | 列出插件状态与 `hostAvailable` |
+| POST | `/api/harness/plugins/{pluginId}/deactivate` | 幂等停用；未知插件 `not_found` |
 
 错误映射：`invalid_request→400`、`not_found→404`、`conflict→409`、`timeout→504`、`unavailable→503`、`storage_unavailable→503`、`invalid_response→502`、`internal→500`；错误体统一 `{code, message, retryable?, traceId?}`。
 
@@ -238,8 +251,8 @@ data: {"finishReason":"stop"}
 | --- | --- | --- |
 | 格式 | `cargo fmt --all --check` | 通过 |
 | 静态检查 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | 通过 |
-| 测试 | `cargo test --workspace --all-features` | 87 passed |
-| 契约校验 | `node contracts/tools/validate.mjs` | 31 schema / 68 refs / 10 fixtures，0 警告 |
+| 测试 | `cargo test --workspace --all-features` | 140 passed |
+| 契约校验 | `node contracts/tools/validate.mjs` | 33 schema / 70 refs / 14 fixtures，0 警告 |
 | openapi 一致性 | `node contracts/tools/generate-openapi.mjs --check` | 通过 |
 
 CI 见 `.github/workflows/ci.yml`，与上表命令一致。
@@ -250,11 +263,12 @@ CI 见 `.github/workflows/ci.yml`，与上表命令一致。
 
 - `docs/0.1.0/`：骨架版本四件套
 - `docs/0.2.0/`：HTTP + ReAct 最小闭环四件套
-- `docs/0.2.1/spec.md`：持久化与回放需求与验收
-- `docs/0.2.1/design.md`：存储选型、事件模型、阻塞桥接与风险
-- `docs/0.2.1/tasks.md`：编码任务与完成状态
-- `docs/0.2.1/release-notes-v0.2.1.md`（英文版 `release-notes-v0.2.1.en.md`）：面向使用者的发布说明（新特性、行为变化、升级指南）
-- `docs/0.2.1/release-v0.2.1-development-notes.md`：验证结论与已知限制
+- `docs/0.2.1/`：持久化与回放版本四件套
+- `docs/0.2.2/spec.md`：插件宿主需求与验收
+- `docs/0.2.2/design.md`：协议、生命周期、工具桥、Hook、退避重启与风险
+- `docs/0.2.2/tasks.md`：编码任务与完成状态
+- `docs/0.2.2/release-notes-v0.2.2.md`（英文版 `release-notes-v0.2.2.en.md`）：面向使用者的发布说明（新特性、行为变化、升级指南）
+- `docs/0.2.2/release-v0.2.2-development-notes.md`：验证结论与已知限制
 - `contracts/README.md`：契约目录与录制流程
 - `AGENTS.md` / `llms.txt`：AI 编码助手入口
 
@@ -267,6 +281,6 @@ CI 见 `.github/workflows/ci.yml`，与上表命令一致。
 | 0.1.0 | 骨架与契约基线 | 分层、类型、用例、常量、内存仓储、CI |
 | 0.2.0 | 可运行 HTTP + ReAct 最小闭环 | Axum/Tokio、SSE、工具、Fake/DeepSeek、契约回放 |
 | 0.2.1 | 持久化与回放 | 会话/事件落 SQLite、重启续跑、事件回放端点、SSE 输出预算 |
-| 0.2.2 | 插件宿主 | 插件 manifest/host，stdio JSON-RPC 对接 Java 宿主 |
+| 0.2.2 | 插件宿主 | stdio JSON-RPC 宿主、生命周期、工具/提示词/Hook、管理端点、退避重启（已交付） |
 | 0.2.3 | 审批与权限矩阵 | 工具策略、审批事件与运行期挂起 |
 | 后续 | 对齐参考源能力面 | 按参考源与 dsh-java 的升级项逐版对齐 |

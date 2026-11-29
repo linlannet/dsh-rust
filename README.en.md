@@ -8,7 +8,7 @@
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](./LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-1.85%2B-orange.svg)](#6-tech-stack)
 [![Edition](https://img.shields.io/badge/edition-2024-blue.svg)](#6-tech-stack)
-[![Version](https://img.shields.io/badge/version-0.2.1-blue.svg)](#9-roadmap)
+[![Version](https://img.shields.io/badge/version-0.2.2-blue.svg)](#9-roadmap)
 
 ---
 
@@ -16,7 +16,7 @@
 
 A **Rust implementation of DeepSeek Harness**, aiming at a Rust reproduction where **everything is a plugin**, tracking the upstream project and the Java edition over time.
 
-Version `0.2.1` adds **persistence and replay** on top of the 0.2.0 loop: sessions and events live in SQLite, a restarted process continues the same session, and events can be replayed page by page; streaming output is bounded by a byte budget.
+Version `0.2.2` adds a **plugin host** on top of 0.2.1 persistence: an external process is driven over stdio JSON-RPC and can contribute tools, prompts and tool hooks; a crashed host restarts with backoff.
 
 - **Port**: `127.0.0.1:8090` (override with `DSH_BIND_ADDR`)
 - **Contract version**: `1.0.0-draft.1` (independent from the product version, see `contracts/VERSION`)
@@ -46,17 +46,19 @@ All changes are recorded in [CHANGELOG](./CHANGELOG.md). This README keeps only 
 
 ## 1. Introduction
 
-0.2.1 delivers:
+0.2.2 delivers:
 
 - **Runnable HTTP service**: health, blocking message, SSE stream, cancel, session event replay.
 - **Minimal ReAct loop**: model step → tool call → observation → next step → stop; default max 8 steps.
 - **Persistence and continuation**: sessions and event logs in SQLite; the same `sessionId` keeps its history across restarts.
 - **Event replay**: six event families (`session.created` / `message.appended` / `run.started` / `tool.*` / `run.*`) paged by `seq`.
+- **Plugin host**: `dsh-plugin-host` drives an external process over stdio JSON-RPC; plugin tools register as `plugin__{id}__{name}`, prompts and PRE/POST hooks are supported, crashes restart with backoff.
+- **Plugin admin endpoints**: `POST /plugins/install` (install + activate), `GET /plugins` (status + `hostAvailable`), `POST /plugins/{pluginId}/deactivate` (idempotent).
 - **Dual model path**: scriptable FakeModel (default) and DeepSeek Chat Completions adapter (`deepseek` feature).
 - **Built-in tools**: `echo`, `clock`, `read_file` (workspace sandbox, UTF-8, 256 KiB limit, 5s timeout).
 - **Contract-aligned SSE**: `chunk` / `tool_call` / `done` / `error`; increasing seq, single terminal event, keepalive excluded; oversize output ends with `stream_budget_exceeded`.
 
-Not included: plugin host, approvals, authentication, multi-tenancy (see `docs/0.2.1/spec.md` §8).
+Not included: approvals, authentication, multi-tenancy; plugin events are logged only and never enter SSE (see `docs/0.2.2/spec.md`).
 
 ---
 
@@ -78,7 +80,7 @@ cargo run -p dsh-runtime
 Starts with FakeModel on `127.0.0.1:8090`:
 
 ```text
-INFO dsh_runtime: dsh-runtime starting bind=127.0.0.1:8090 model="fake" store="sqlite" db=./data/dsh-rust.db tools=3 stream_budget_bytes=8388608 contract="1.0.0-draft.1" version="0.2.1"
+INFO dsh_runtime: dsh-runtime starting bind=127.0.0.1:8090 model="fake" store="sqlite" db=./data/dsh-rust.db tools=3 stream_budget_bytes=8388608 plugin_host="disabled" plugin_root=./plugins plugins=0 contract="1.0.0-draft.1" version="0.2.2"
 ```
 
 ### 2.3 Examples
@@ -120,6 +122,12 @@ Run with `DSH_FAKE_SCRIPT=tool` to trigger a `clock` tool call followed by a sum
 | `DSH_STORE` | `sqlite` | `sqlite` / `memory`; `memory` is the rollback path |
 | `DSH_DB_PATH` | `./data/dsh-rust.db` | Database path; parent directory is created |
 | `DSH_STREAM_BUDGET_BYTES` | `8388608` | Per-run SSE byte budget |
+| `DSH_PLUGIN_HOST_CMD` | empty | Host executable; unset means no host |
+| `DSH_PLUGIN_HOST_ARGS` | empty | Host args, whitespace-separated, passed as an array |
+| `DSH_PLUGIN_ROOT` | `./plugins` | Allow-listed root for plugin install paths |
+| `DSH_PLUGIN_TOOL_TIMEOUT_MS` | `30000` | Plugin tool call timeout |
+| `DSH_PLUGIN_HOST_START_TIMEOUT_MS` | `10000` | Host handshake timeout |
+| `DSH_PLUGIN_ADMIN_TOKEN` | empty | Admin token; without it only loopback is allowed |
 
 ```bash
 DEEPSEEK_API_KEY=... DSH_MODEL=deepseek cargo run -p dsh-runtime --features deepseek
@@ -143,6 +151,7 @@ node contracts/tools/generate-openapi.mjs --check
 apps/dsh-runtime        config, wiring, axum::serve, graceful shutdown
         │
         ├── dsh-http       routes, DTOs, error mapping, SSE encoding, traceId
+        ├── dsh-plugin-host  host transport, lifecycle, tool bridge, hooks, prompts, backoff restart
         ├── dsh-case       ReAct loop, ToolRegistry, RunRegistry, EventSink
         │        │
         │        └── dsh-domain   Session, ModelPort, Tool, RunEvent
@@ -151,7 +160,7 @@ apps/dsh-runtime        config, wiring, axum::serve, graceful shutdown
         └── dsh-infra      FakeModel/DeepSeek, built-in tools, sandbox, memory stores
 ```
 
-Dependency direction: `http → case → domain → types`; `infra → domain`; `dsh-types` has no workspace dependencies.
+Dependency direction: `http → case → domain → types`; `infra → domain`; `plugin-host → domain → types`; `dsh-types` has no workspace dependencies.
 
 | Crate | Responsibility |
 | --- | --- |
@@ -160,6 +169,7 @@ Dependency direction: `http → case → domain → types`; `infra → domain`; 
 | `dsh-case` | ReAct orchestration, tool registry, run registry/cancel, event sink |
 | `dsh-http` | Axum routes, DTOs, error mapping, SSE encoding |
 | `dsh-infra` | Model adapters, built-in tools, sandbox, in-memory stores |
+| `dsh-plugin-host` | Host process/stdio JSON-RPC, plugin lifecycle, plugin tools, hooks, prompts, backoff restart |
 | `apps/dsh-runtime` | Executable entry and configuration |
 
 ---
@@ -173,6 +183,9 @@ Dependency direction: `http → case → domain → types`; `infra → domain`; 
 | POST | `/api/agent/stream` | SSE stream |
 | POST | `/api/agent/cancel` | Cancel by `runId` or `agentId` |
 | GET | `/api/sessions/{sessionId}/events` | Paged session events by `seq` (`afterSeq`/`limit`) |
+| POST | `/api/harness/plugins/install` | Install and activate a plugin, returns plugin status |
+| GET | `/api/harness/plugins` | List plugins plus `hostAvailable` |
+| POST | `/api/harness/plugins/{pluginId}/deactivate` | Idempotent deactivate; unknown plugin → `not_found` |
 
 Error mapping: `invalid_request→400`, `not_found→404`, `conflict→409`, `timeout→504`, `unavailable→503`, `storage_unavailable→503`, `invalid_response→502`, `internal→500`; body `{code, message, retryable?, traceId?}`.
 
@@ -213,8 +226,8 @@ Change flow: schema → fixture → `dsh-types` → `contracts/CHANGELOG.md`.
 | --- | --- |
 | `cargo fmt --all --check` | Passing |
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | Passing |
-| `cargo test --workspace --all-features` | 87 passed |
-| `node contracts/tools/validate.mjs` | 31 schemas / 68 refs / 10 fixtures, 0 warnings |
+| `cargo test --workspace --all-features` | 140 passed |
+| `node contracts/tools/validate.mjs` | 33 schemas / 70 refs / 14 fixtures, 0 warnings |
 | `node contracts/tools/generate-openapi.mjs --check` | Passing |
 
 ---
@@ -223,11 +236,12 @@ Change flow: schema → fixture → `dsh-types` → `contracts/CHANGELOG.md`.
 
 - `docs/0.1.0/`: skeleton release four-piece set
 - `docs/0.2.0/`: HTTP + minimal ReAct four-piece set
-- `docs/0.2.1/spec.md`: persistence and replay requirements
-- `docs/0.2.1/design.md`: storage choices, event model, blocking bridge, risks
-- `docs/0.2.1/tasks.md`: coding tasks and status
-- `docs/0.2.1/release-notes-v0.2.1.md` / `release-notes-v0.2.1.en.md`: user-facing release notes (features, behavior changes, upgrade guide)
-- `docs/0.2.1/release-v0.2.1-development-notes.md`: verification and limitations
+- `docs/0.2.1/`: persistence and replay four-piece set
+- `docs/0.2.2/spec.md`: plugin host requirements and acceptance
+- `docs/0.2.2/design.md`: protocol, lifecycle, tool bridge, hooks, backoff restart, risks
+- `docs/0.2.2/tasks.md`: coding tasks and status
+- `docs/0.2.2/release-notes-v0.2.2.md` / `release-notes-v0.2.2.en.md`: user-facing release notes (features, behavior changes, upgrade guide)
+- `docs/0.2.2/release-v0.2.2-development-notes.md`: verification and limitations
 - `contracts/README.md`: contract layout and recording flow
 - `AGENTS.md` / `llms.txt`: AI entries
 
@@ -240,6 +254,6 @@ Change flow: schema → fixture → `dsh-types` → `contracts/CHANGELOG.md`.
 | 0.1.0 | Skeleton and contract baseline | Layering, types, use cases, constants, in-memory repo, CI |
 | 0.2.0 | Runnable HTTP + minimal ReAct loop | Axum/Tokio, SSE, tools, Fake/DeepSeek, contract replay |
 | 0.2.1 | Persistence and replay | Session/event storage on SQLite, restart continuation, event replay endpoint, SSE output budget |
-| 0.2.2 | Plugin host | Plugin manifest/host, stdio JSON-RPC against the Java host |
+| 0.2.2 | Plugin host | stdio JSON-RPC host, lifecycle, tools/prompts/hooks, admin endpoints, backoff restart (delivered) |
 | 0.2.3 | Approval and permission matrix | Tool policy, approval events, run suspension |
 | Later | Align with upstream capabilities | Follow upstream and dsh-java upgrade items release by release |
