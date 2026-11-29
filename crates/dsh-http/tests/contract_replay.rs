@@ -25,7 +25,7 @@ fn fixtures() -> PathBuf {
 }
 
 fn app_with(model: Arc<dyn ModelPort>) -> Router {
-    let mut registry = ToolRegistry::default();
+    let registry = ToolRegistry::default();
     registry.register(Arc::new(EchoTool) as Arc<dyn Tool>);
     registry.register(Arc::new(ClockTool) as Arc<dyn Tool>);
     let sandbox = Arc::new(

@@ -6,8 +6,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use dsh_domain::{
-    ChatMessage, EventLog, FinishReason, ModelPort, ModelRequest, ModelStep, Role, RunEvent,
-    RunStatus, Session, SessionRepository, Tool, ToolCallStatus, Usage,
+    ChatMessage, EventLog, FinishReason, ModelPort, ModelRequest, ModelStep, PromptSource, Role,
+    RunEvent, RunStatus, Session, SessionRepository, Tool, ToolCallStatus, ToolHook, ToolRegistry,
+    Usage,
 };
 use dsh_types::{
     AgentId, ContentBlock, Error, ErrorCode, JsonValue, RunId, SessionEvent, SessionId, event_type,
@@ -17,7 +18,6 @@ use dsh_types::{
 use crate::blocking::block_on_store;
 use crate::event_sink::EventSink;
 use crate::run_registry::{RunRegistration, RunRegistry};
-use crate::tool_registry::ToolRegistry;
 
 /// 运行配置。
 #[derive(Debug, Clone)]
@@ -142,6 +142,10 @@ pub struct AgentService {
     events: Arc<dyn EventLog>,
     runs: Arc<RunRegistry>,
     config: RunnerConfig,
+    /// 插件贡献的系统提示词来源；为 `None` 时不注入。
+    prompts: Option<Arc<dyn PromptSource>>,
+    /// 工具执行前后裁决钩子；为 `None` 时不调用。
+    hooks: Option<Arc<dyn ToolHook>>,
 }
 
 impl AgentService {
@@ -161,7 +165,22 @@ impl AgentService {
             events,
             runs,
             config,
+            prompts: None,
+            hooks: None,
         }
+    }
+
+    /// 注入系统提示词来源；注入的文本作为模型请求首条 system 消息，
+    /// 不写入会话持久化消息。不调用则无提示词注入。
+    pub fn with_prompt_source(mut self, prompts: Arc<dyn PromptSource>) -> Self {
+        self.prompts = Some(prompts);
+        self
+    }
+
+    /// 注入工具执行钩子；不调用则无 Hook。
+    pub fn with_tool_hook(mut self, hooks: Arc<dyn ToolHook>) -> Self {
+        self.hooks = Some(hooks);
+        self
     }
 
     /// 模型名称。
@@ -265,8 +284,18 @@ impl AgentService {
                     .await);
             }
 
+            // 插件系统提示词只注入模型请求，不写入会话持久化消息。
+            let mut request_messages = Vec::with_capacity(messages.len() + 1);
+            if let Some(prompt) = self
+                .prompts
+                .as_ref()
+                .and_then(|source| source.system_prompt())
+            {
+                request_messages.push(ChatMessage::text(Role::System, prompt));
+            }
+            request_messages.extend(messages.clone());
             let model_request = ModelRequest {
-                messages: messages.clone(),
+                messages: request_messages,
                 tools: self.tools.descriptors(),
             };
             let model_future = self.model.step(model_request);
@@ -415,8 +444,14 @@ impl AgentService {
 
                         let execution = match self.tools.get(&call.name) {
                             Some(tool) => {
-                                execute_tool(tool, call.arguments.clone(), self.config.tool_timeout)
-                                    .await
+                                execute_tool(
+                                    tool,
+                                    self.hooks.clone(),
+                                    &call.name,
+                                    call.arguments.clone(),
+                                    self.config.tool_timeout,
+                                )
+                                .await
                             }
                             None => Err(Error::new(
                                 ErrorCode::InvalidRequest,
@@ -682,11 +717,55 @@ impl AgentService {
     }
 }
 
+/// 执行工具：先经 PRE Hook 裁决（`block`/`deny` 则短路为 `conflict`，不执行工具），
+/// 执行体优先走 `call_async`，无异步入口时回退 `spawn_blocking`；执行后通知 POST Hook。
 async fn execute_tool(
+    tool: Arc<dyn Tool>,
+    hooks: Option<Arc<dyn ToolHook>>,
+    tool_name: &str,
+    arguments: JsonValue,
+    timeout: Duration,
+) -> Result<JsonValue, Error> {
+    if let Some(hook) = &hooks {
+        let outcome = run_hook_before(Arc::clone(hook), tool_name, arguments.clone()).await;
+        if outcome.blocks() {
+            let reason = match &outcome.decision {
+                dsh_domain::HookDecision::Block { reason }
+                | dsh_domain::HookDecision::Deny { reason } => reason.clone(),
+                dsh_domain::HookDecision::Allow => String::new(),
+            };
+            let message = if reason.is_empty() {
+                format!("tool call blocked by hook: {tool_name}")
+            } else {
+                reason
+            };
+            return Err(Error::new(ErrorCode::Conflict, message));
+        }
+    }
+
+    let result = execute_inner(tool, arguments, timeout).await;
+
+    // POST 仅作通知，不改变执行结果。
+    if let Some(hook) = &hooks {
+        run_hook_after(Arc::clone(hook), tool_name, &result).await;
+    }
+    result
+}
+
+/// 工具执行体：有 `call_async` 直接 await，否则 `spawn_blocking` 执行同步 `call`。
+async fn execute_inner(
     tool: Arc<dyn Tool>,
     arguments: JsonValue,
     timeout: Duration,
 ) -> Result<JsonValue, Error> {
+    // 异步优先：命中异步入口则直接 await 并返回。
+    if let Some(future) = tool.call_async(arguments.clone()) {
+        return match tokio::time::timeout(timeout, future).await {
+            Err(_) => Err(Error::new(ErrorCode::Timeout, "tool execution timed out")),
+            Ok(result) => result,
+        };
+    }
+    // `call_async` 返回 `None`（不借用 tool），此处可安全 move 进阻塞线程。
     let join = tokio::task::spawn_blocking(move || tool.call(arguments));
     match tokio::time::timeout(timeout, join).await {
         Err(_) => Err(Error::new(ErrorCode::Timeout, "tool execution timed out")),
@@ -695,6 +774,35 @@ async fn execute_tool(
             format!("tool task failed: {error}"),
         )),
         Ok(Ok(result)) => result,
+    }
+}
+
+/// 在阻塞线程上执行同步 PRE Hook；Hook 任务自身失败也 fail-open 为放行。
+async fn run_hook_before(
+    hook: Arc<dyn ToolHook>,
+    tool_name: &str,
+    arguments: JsonValue,
+) -> dsh_domain::HookOutcome {
+    let name = tool_name.to_owned();
+    match tokio::task::spawn_blocking(move || hook.before(&name, &arguments)).await {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            tracing::warn!("tool hook before task failed: {error}; failing open");
+            dsh_domain::HookOutcome::allow(Duration::from_secs(0))
+        }
+    }
+}
+
+/// 在阻塞线程上执行同步 POST Hook（仅通知）。
+async fn run_hook_after(
+    hook: Arc<dyn ToolHook>,
+    tool_name: &str,
+    result: &Result<JsonValue, Error>,
+) {
+    let name = tool_name.to_owned();
+    let result = result.clone();
+    if let Err(error) = tokio::task::spawn_blocking(move || hook.after(&name, &result)).await {
+        tracing::warn!("tool hook after task failed: {error}");
     }
 }
 
@@ -779,19 +887,24 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use dsh_domain::{BoxFuture, EventLog, ModelRequest, ModelStep, Role};
+    use dsh_domain::{
+        BoxFuture, EventLog, HookDecision, HookOutcome, ModelRequest, ModelStep, PromptSource,
+        Role, ToolHook, ToolRegistry,
+    };
     use dsh_infra::{
         ClockTool, EchoTool, FakeModel, FakeScript, InMemorySessionEventLog,
         InMemorySessionRepository,
     };
-    use dsh_types::{Error, ErrorCode, JsonValue, SessionEvent, ToolCallRequest, event_type};
+    use dsh_types::{
+        Error, ErrorCode, JsonSchema, JsonValue, SessionEvent, ToolCallRequest, ToolDescriptor,
+        event_type,
+    };
 
     use super::*;
     use crate::event_sink::CollectSink;
-    use crate::tool_registry::ToolRegistry;
 
     fn registry() -> Arc<ToolRegistry> {
-        let mut registry = ToolRegistry::default();
+        let registry = ToolRegistry::default();
         registry.register(Arc::new(EchoTool));
         registry.register(Arc::new(ClockTool));
         Arc::new(registry)
@@ -1421,5 +1534,257 @@ mod tests {
             vec!["one".to_owned(), "round-1".to_owned(), "two".to_owned()],
             "第二轮模型请求应包含首轮的用户与助手消息"
         );
+    }
+
+    #[tokio::test]
+    async fn plugin_system_prompt_is_injected_but_not_persisted() {
+        struct StaticPrompt(&'static str);
+        impl PromptSource for StaticPrompt {
+            fn system_prompt(&self) -> Option<String> {
+                Some(self.0.to_string())
+            }
+        }
+
+        struct CaptureModel {
+            requests: Mutex<Vec<Vec<(Role, String)>>>,
+        }
+        impl ModelPort for CaptureModel {
+            fn step<'a>(
+                &'a self,
+                request: ModelRequest,
+            ) -> BoxFuture<'a, Result<ModelStep, Error>> {
+                let snapshot: Vec<(Role, String)> = request
+                    .messages
+                    .iter()
+                    .map(|message| (message.role, message.as_text()))
+                    .collect();
+                self.requests.lock().expect("lock").push(snapshot);
+                Box::pin(async move {
+                    Ok(ModelStep::Text {
+                        delta: "ok".to_owned(),
+                    })
+                })
+            }
+
+            fn name(&self) -> &'static str {
+                "capture"
+            }
+        }
+
+        let model = Arc::new(CaptureModel {
+            requests: Mutex::new(Vec::new()),
+        });
+        let sessions = Arc::new(InMemorySessionRepository::default());
+        let runs = Arc::new(RunRegistry::default());
+        let service = Arc::new(
+            AgentService::new(
+                model.clone(),
+                registry(),
+                sessions.clone(),
+                Arc::new(InMemorySessionEventLog::default()),
+                runs,
+                RunnerConfig {
+                    max_steps: 2,
+                    tool_timeout: Duration::from_secs(2),
+                    model_timeout: Duration::from_secs(2),
+                },
+            )
+            .with_prompt_source(Arc::new(StaticPrompt("be helpful"))),
+        );
+
+        let outcome = service
+            .run(
+                RunRequest::new(agent(), "hi"),
+                &CollectSink::default(),
+                None,
+            )
+            .await
+            .expect("run");
+
+        let requests = model.requests.lock().expect("lock");
+        assert_eq!(requests.len(), 1, "应只发起一次模型请求");
+        let first = &requests[0];
+        assert_eq!(first[0].0, Role::System, "首条应为系统提示词");
+        assert_eq!(first[0].1, "be helpful");
+        assert_eq!(first[1].0, Role::User);
+        assert_eq!(first[1].1, "hi");
+
+        let session = sessions
+            .load(&outcome.session_id)
+            .expect("load")
+            .expect("session");
+        assert!(
+            session.messages.iter().all(|m| m.role != Role::System),
+            "系统提示词不得写入会话持久化消息"
+        );
+    }
+
+    /// 计数工具：验证 deny 短路时工具确实未被执行。
+    #[derive(Default)]
+    struct CountingTool {
+        calls: AtomicUsize,
+    }
+
+    impl Tool for CountingTool {
+        fn descriptor(&self) -> ToolDescriptor {
+            ToolDescriptor::new("counting", "计数工具", JsonSchema::empty_object())
+        }
+
+        fn call(&self, _arguments: JsonValue) -> Result<JsonValue, Error> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            Ok(serde_json::json!({"ok": true}))
+        }
+    }
+
+    /// 固定裁决的 Hook，记录 after 调用次数。
+    struct StaticHook {
+        decision: HookDecision,
+        after_calls: AtomicUsize,
+    }
+
+    impl StaticHook {
+        fn new(decision: HookDecision) -> Self {
+            Self {
+                decision,
+                after_calls: AtomicUsize::new(0),
+            }
+        }
+    }
+
+    impl ToolHook for StaticHook {
+        fn before(&self, _tool: &str, _arguments: &JsonValue) -> HookOutcome {
+            HookOutcome {
+                decision: self.decision.clone(),
+                duration: Duration::ZERO,
+            }
+        }
+
+        fn after(&self, _tool: &str, _result: &Result<JsonValue, Error>) -> HookOutcome {
+            self.after_calls.fetch_add(1, Ordering::Relaxed);
+            HookOutcome::allow(Duration::ZERO)
+        }
+    }
+
+    /// 第一次调用工具 `counting`，之后返回文本。
+    struct ToolThenText {
+        called: AtomicUsize,
+    }
+
+    impl ModelPort for ToolThenText {
+        fn step<'a>(&'a self, _request: ModelRequest) -> BoxFuture<'a, Result<ModelStep, Error>> {
+            let index = self.called.fetch_add(1, Ordering::Relaxed);
+            Box::pin(async move {
+                if index == 0 {
+                    Ok(ModelStep::ToolCalls {
+                        calls: vec![ToolCallRequest {
+                            tool_call_id: "call-1".to_owned(),
+                            name: "counting".to_owned(),
+                            arguments: serde_json::json!({"text": "x"}),
+                        }],
+                        text: None,
+                    })
+                } else {
+                    Ok(ModelStep::Text {
+                        delta: "done".to_owned(),
+                    })
+                }
+            })
+        }
+
+        fn name(&self) -> &'static str {
+            "tool-then-text"
+        }
+    }
+
+    fn hooked_service(
+        tool: Arc<CountingTool>,
+        hook: Arc<StaticHook>,
+    ) -> (Arc<AgentService>, Arc<InMemorySessionRepository>) {
+        let registry = ToolRegistry::default();
+        registry.register(tool as Arc<dyn Tool>);
+        let sessions = Arc::new(InMemorySessionRepository::default());
+        let service = AgentService::new(
+            Arc::new(ToolThenText {
+                called: AtomicUsize::new(0),
+            }),
+            Arc::new(registry),
+            sessions.clone(),
+            Arc::new(InMemorySessionEventLog::default()),
+            Arc::new(RunRegistry::default()),
+            RunnerConfig {
+                max_steps: 4,
+                tool_timeout: Duration::from_secs(2),
+                model_timeout: Duration::from_secs(2),
+            },
+        )
+        .with_tool_hook(hook);
+        (Arc::new(service), sessions)
+    }
+
+    #[tokio::test]
+    async fn deny_hook_short_circuits_tool_execution() {
+        let tool = Arc::new(CountingTool::default());
+        let hook = Arc::new(StaticHook::new(HookDecision::Deny {
+            reason: "not allowed".to_owned(),
+        }));
+        let (service, _sessions) = hooked_service(tool.clone(), hook.clone());
+
+        let outcome = service
+            .run(
+                RunRequest::new(agent(), "go"),
+                &CollectSink::default(),
+                None,
+            )
+            .await
+            .expect("run");
+
+        assert_eq!(outcome.tool_calls.len(), 1);
+        assert_eq!(outcome.tool_calls[0].status, ToolCallStatus::Failed);
+        assert_eq!(
+            outcome.tool_calls[0].error.as_ref().map(Error::code),
+            Some(ErrorCode::Conflict),
+            "deny 短路应为 conflict"
+        );
+        assert_eq!(
+            outcome.tool_calls[0].error.as_ref().map(Error::message),
+            Some("not allowed"),
+            "回填 Hook 拒绝原因"
+        );
+        assert_eq!(
+            tool.calls.load(Ordering::Relaxed),
+            0,
+            "deny 短路时工具不得执行"
+        );
+        assert_eq!(
+            hook.after_calls.load(Ordering::Relaxed),
+            0,
+            "deny 短路不调用 POST Hook"
+        );
+        assert_eq!(outcome.text, "done", "运行继续到下一模型步");
+    }
+
+    #[tokio::test]
+    async fn allow_hook_executes_tool_and_calls_after() {
+        let tool = Arc::new(CountingTool::default());
+        let hook = Arc::new(StaticHook::new(HookDecision::Allow));
+        let (service, _sessions) = hooked_service(tool.clone(), hook.clone());
+
+        let outcome = service
+            .run(
+                RunRequest::new(agent(), "go"),
+                &CollectSink::default(),
+                None,
+            )
+            .await
+            .expect("run");
+
+        assert_eq!(outcome.tool_calls[0].status, ToolCallStatus::Completed);
+        assert_eq!(tool.calls.load(Ordering::Relaxed), 1, "allow 放行执行工具");
+        assert_eq!(
+            hook.after_calls.load(Ordering::Relaxed),
+            1,
+            "执行后调用一次 POST Hook"
+        );
+        assert_eq!(outcome.text, "done");
     }
 }

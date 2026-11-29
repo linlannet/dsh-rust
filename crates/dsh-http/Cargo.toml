@@ -11,6 +11,7 @@ publish = false
 dsh-case.workspace = true
 dsh-domain.workspace = true
 dsh-types.workspace = true
+dsh-plugin-host.workspace = true
 axum.workspace = true
 futures-util.workspace = true
 tokio.workspace = true

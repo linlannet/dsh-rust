@@ -1,19 +1,24 @@
 //! Axum 路由与处理器。
 
 use std::future::Future;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
-use axum::extract::{Path, Query, State};
+use axum::extract::{ConnectInfo, Path, Query, State};
+use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use dsh_case::{AgentService, CollectSink, EventSink, RunRequest};
 use dsh_domain::RunEvent;
+use dsh_plugin_host::{InstallRequest, PluginHostService, RuntimeType};
+use dsh_types::{PluginId, PluginStatus};
 
 use crate::dto::{
     AgentCancelRequest, AgentCancelResponse, AgentMessageRequest, AgentMessageResponse,
-    HealthResponse, SessionEventsQuery, SessionEventsResponse,
+    HealthResponse, PluginInstallRequest, PluginsListResponse, SessionEventsQuery,
+    SessionEventsResponse,
 };
 use crate::error::HttpError;
 use crate::sse;
@@ -31,20 +36,37 @@ pub struct AppState {
     pub service: Arc<AgentService>,
     /// 单 run SSE 字节预算。
     pub stream_budget_bytes: usize,
+    /// 插件宿主服务；为 `None` 表示未启用插件宿主。
+    pub plugins: Option<Arc<PluginHostService>>,
+    /// 管理端点 token；为 `None` 时仅允许回环地址访问。
+    pub plugin_admin_token: Option<String>,
 }
 
 impl AppState {
-    /// 构造状态，预算取默认值。
+    /// 构造状态，预算取默认值，不启用插件宿主。
     pub fn new(service: Arc<AgentService>) -> Self {
         Self {
             service,
             stream_budget_bytes: sse::DEFAULT_STREAM_BUDGET_BYTES,
+            plugins: None,
+            plugin_admin_token: None,
         }
     }
 
     /// 覆盖单 run SSE 字节预算。
     pub fn with_stream_budget(mut self, bytes: usize) -> Self {
         self.stream_budget_bytes = bytes;
+        self
+    }
+
+    /// 启用插件宿主并配置管理 token（空字符串视为未配置）。
+    pub fn with_plugins(
+        mut self,
+        plugins: Arc<PluginHostService>,
+        admin_token: Option<String>,
+    ) -> Self {
+        self.plugins = Some(plugins);
+        self.plugin_admin_token = admin_token.filter(|token| !token.trim().is_empty());
         self
     }
 }
@@ -57,6 +79,9 @@ pub fn build_router(state: AppState) -> Router {
         .route(crate::routes::AGENT_STREAM, post(stream))
         .route(crate::routes::AGENT_CANCEL, post(cancel))
         .route(crate::routes::SESSIONS_EVENTS, get(session_events))
+        .route(crate::routes::PLUGIN_INSTALL, post(plugin_install))
+        .route(crate::routes::PLUGIN_LIST, get(plugin_list))
+        .route(crate::routes::PLUGIN_DEACTIVATE, post(plugin_deactivate))
         .with_state(state)
 }
 
@@ -204,6 +229,124 @@ async fn session_events(
     }))
 }
 
+/// 安装并激活插件；`sourcePath` 越界返回 `invalid_request`，宿主故障返回 `unavailable`。
+async fn plugin_install(
+    State(state): State<AppState>,
+    connect: ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    payload: Result<Json<PluginInstallRequest>, JsonRejection>,
+) -> Result<Json<PluginStatus>, HttpError> {
+    let trace_id = new_trace_id();
+    authorize_plugins(&state, &headers, connect, &trace_id)?;
+    let Some(plugins) = state.plugins.clone() else {
+        return Err(unavailable("plugin host is not enabled", &trace_id));
+    };
+    let Json(request) =
+        payload.map_err(|rejection| invalid_request(rejection.body_text(), &trace_id))?;
+    let Some(runtime_type) = RuntimeType::parse(&request.runtime_type) else {
+        return Err(invalid_request(
+            format!("unknown runtimeType: {}", request.runtime_type),
+            &trace_id,
+        ));
+    };
+    let install = InstallRequest {
+        plugin_id: request.plugin_id.clone(),
+        display_name: request.display_name,
+        plugin_version: request.plugin_version,
+        runtime_type,
+        source_path: std::path::PathBuf::from(&request.source_path),
+        entrypoint: request.entrypoint,
+    };
+    plugins
+        .install(install)
+        .await
+        .map_err(|error| HttpError::from(error).with_trace(Some(trace_id.clone())))?;
+    let status = plugins
+        .activate(&request.plugin_id)
+        .await
+        .map_err(|error| HttpError::from(error).with_trace(Some(trace_id)))?;
+    Ok(Json(status))
+}
+
+/// 列出插件状态与宿主可用性；未启用宿主时返回空列表与 `hostAvailable=false`。
+async fn plugin_list(
+    State(state): State<AppState>,
+    connect: ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Result<Json<PluginsListResponse>, HttpError> {
+    let trace_id = new_trace_id();
+    authorize_plugins(&state, &headers, connect, &trace_id)?;
+    let (plugins, host_available) = match &state.plugins {
+        Some(service) => (service.list(), service.is_alive().await),
+        None => (Vec::new(), false),
+    };
+    Ok(Json(PluginsListResponse {
+        plugins,
+        host_available,
+    }))
+}
+
+/// 停用插件（幂等）；未知插件返回 `not_found`。
+async fn plugin_deactivate(
+    State(state): State<AppState>,
+    connect: ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    plugin_id: Result<Path<PluginId>, PathRejection>,
+) -> Result<Json<PluginStatus>, HttpError> {
+    let trace_id = new_trace_id();
+    authorize_plugins(&state, &headers, connect, &trace_id)?;
+    let Some(plugins) = state.plugins.clone() else {
+        return Err(unavailable("plugin host is not enabled", &trace_id));
+    };
+    let Path(plugin_id) =
+        plugin_id.map_err(|rejection| invalid_request(rejection.body_text(), &trace_id))?;
+    let status = plugins
+        .deactivate(&plugin_id)
+        .await
+        .map_err(|error| HttpError::from(error).with_trace(Some(trace_id)))?;
+    Ok(Json(status))
+}
+
+/// 管理端点鉴权：配置 token 时校验 `x-plugin-admin-token`；否则仅允许回环地址。
+fn authorize_plugins(
+    state: &AppState,
+    headers: &HeaderMap,
+    connect: ConnectInfo<SocketAddr>,
+    trace_id: &str,
+) -> Result<(), HttpError> {
+    match &state.plugin_admin_token {
+        Some(expected) => {
+            let provided = headers
+                .get("x-plugin-admin-token")
+                .and_then(|value| value.to_str().ok());
+            match provided {
+                Some(token) if token == expected => Ok(()),
+                Some(_) => Err(invalid_request("invalid plugin admin token", trace_id)),
+                None => Err(invalid_request("missing x-plugin-admin-token", trace_id)),
+            }
+        }
+        None => {
+            if connect.0.ip().is_loopback() {
+                Ok(())
+            } else {
+                Err(invalid_request(
+                    "plugin admin endpoints require loopback access when no token is configured",
+                    trace_id,
+                ))
+            }
+        }
+    }
+}
+
+/// 构造 `unavailable` 错误，统一携带 traceId。
+fn unavailable(message: impl Into<String>, trace_id: &str) -> HttpError {
+    HttpError::from(dsh_types::Error::new(
+        dsh_types::ErrorCode::Unavailable,
+        message.into(),
+    ))
+    .with_trace(Some(trace_id.to_owned()))
+}
+
 /// 构造 `invalid_request` 错误，统一携带 traceId。
 fn invalid_request(message: impl Into<String>, trace_id: &str) -> HttpError {
     HttpError::from(dsh_types::Error::new(
@@ -220,7 +363,11 @@ pub async fn serve(
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), std::io::Error> {
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, build_router(state))
-        .with_graceful_shutdown(shutdown)
-        .await
+    // 提供对端地址，供插件管理端点在「未配置 token」时做回环判定。
+    axum::serve(
+        listener,
+        build_router(state).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown)
+    .await
 }

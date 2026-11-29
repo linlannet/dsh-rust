@@ -18,12 +18,12 @@ pub mod routes {
     pub const AGENT_CANCEL: &str = "/api/agent/cancel";
     /// 会话事件回放。
     pub const SESSIONS_EVENTS: &str = "/api/sessions/{session_id}/events";
-    /// 安装插件。
+    /// 安装并激活插件。
     pub const PLUGIN_INSTALL: &str = "/api/harness/plugins/install";
-    /// 激活插件。
-    pub const PLUGIN_ACTIVATE: &str = "/api/harness/plugins/activate";
-    /// 查询插件状态。
-    pub const PLUGIN_STATUS: &str = "/api/harness/plugins/status";
+    /// 列出插件状态。
+    pub const PLUGIN_LIST: &str = "/api/harness/plugins";
+    /// 停用插件。
+    pub const PLUGIN_DEACTIVATE: &str = "/api/harness/plugins/{plugin_id}/deactivate";
 }
 
 /// SSE 心跳注释行，不计入业务事件。

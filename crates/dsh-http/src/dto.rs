@@ -2,7 +2,10 @@
 
 use dsh_case::{RunOutcome, ToolCallRecord};
 use dsh_domain::RunStatus;
-use dsh_types::{AgentId, ContentBlock, Error, Id, JsonValue, RunId, SessionEvent, SessionId};
+use dsh_types::{
+    AgentId, ContentBlock, Error, Id, JsonValue, PluginId, PluginStatus, RunId, SessionEvent,
+    SessionId,
+};
 use serde::{Deserialize, Serialize};
 
 /// `POST /api/agent/message` 与 `/api/agent/stream` 请求体。
@@ -167,6 +170,36 @@ pub struct ErrorBody {
     /// 追踪 ID。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trace_id: Option<String>,
+}
+
+/// `POST /api/harness/plugins/install` 请求体。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginInstallRequest {
+    /// 插件标识。
+    pub plugin_id: PluginId,
+    /// 展示名。
+    #[serde(default)]
+    pub display_name: Option<String>,
+    /// 插件版本。
+    pub plugin_version: String,
+    /// 运行时类型（`JAVA_NATIVE`/`NODE_BRIDGE`），在处理器中解析。
+    pub runtime_type: String,
+    /// 来源路径，必须位于插件根目录之内。
+    pub source_path: String,
+    /// 入口类/模块。
+    #[serde(default)]
+    pub entrypoint: Option<String>,
+}
+
+/// `GET /api/harness/plugins` 响应体。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginsListResponse {
+    /// 插件状态列表（宿主不可用时为空）。
+    pub plugins: Vec<PluginStatus>,
+    /// 宿主进程是否可用。
+    pub host_available: bool,
 }
 
 impl AgentMessageResponse {

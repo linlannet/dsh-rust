@@ -20,7 +20,7 @@ fn test_app(script: FakeScript) -> Router {
 }
 
 fn test_app_with_events(script: FakeScript, events: Arc<dyn EventLog>) -> Router {
-    let mut registry = ToolRegistry::default();
+    let registry = ToolRegistry::default();
     registry.register(Arc::new(EchoTool) as Arc<dyn Tool>);
     registry.register(Arc::new(ClockTool) as Arc<dyn Tool>);
     let sandbox = Arc::new(
@@ -84,7 +84,7 @@ async fn health_returns_version_and_contract() {
         .expect("body");
     let json: Value = serde_json::from_slice(&bytes).expect("json");
     assert_eq!(json["status"], "ok");
-    assert_eq!(json["version"], "0.2.1");
+    assert_eq!(json["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(json["contractVersion"], "1.0.0-draft.1");
 }
 

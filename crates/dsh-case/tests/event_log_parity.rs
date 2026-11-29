@@ -50,7 +50,7 @@ impl ModelPort for ToolThenText {
 }
 
 fn tools() -> Arc<ToolRegistry> {
-    let mut registry = ToolRegistry::default();
+    let registry = ToolRegistry::default();
     registry.register(Arc::new(EchoTool) as Arc<dyn Tool>);
     Arc::new(registry)
 }
