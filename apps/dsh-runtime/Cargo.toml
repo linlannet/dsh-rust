@@ -20,6 +20,7 @@ dsh-case.workspace = true
 dsh-domain.workspace = true
 dsh-http.workspace = true
 dsh-infra.workspace = true
+dsh-plugin-host.workspace = true
 dsh-types.workspace = true
 
 [features]

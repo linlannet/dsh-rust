@@ -52,6 +52,18 @@ pub struct Config {
     /// DeepSeek 基址。
     #[cfg_attr(not(feature = "deepseek"), allow(dead_code))]
     pub model_base_url: String,
+    /// 宿主可执行文件；`None` 表示不启用插件宿主。
+    pub plugin_host_cmd: Option<String>,
+    /// 宿主参数，按数组传递，不经 shell。
+    pub plugin_host_args: Vec<String>,
+    /// 插件根目录（安装路径白名单）。
+    pub plugin_root: PathBuf,
+    /// 插件工具调用超时。
+    pub plugin_tool_timeout: Duration,
+    /// 宿主握手超时。
+    pub plugin_host_start_timeout: Duration,
+    /// 插件管理端点 token；`None` 时仅允许回环访问。
+    pub plugin_admin_token: Option<String>,
 }
 
 impl Config {
@@ -94,6 +106,18 @@ impl Config {
         if stream_budget_bytes == 0 {
             return Err("DSH_STREAM_BUDGET_BYTES must be greater than zero".to_owned());
         }
+        let plugin_tool_timeout_ms = parse_u64("DSH_PLUGIN_TOOL_TIMEOUT_MS", 30_000)?;
+        if plugin_tool_timeout_ms == 0 {
+            return Err("DSH_PLUGIN_TOOL_TIMEOUT_MS must be greater than zero".to_owned());
+        }
+        let plugin_host_start_timeout_ms = parse_u64("DSH_PLUGIN_HOST_START_TIMEOUT_MS", 10_000)?;
+        if plugin_host_start_timeout_ms == 0 {
+            return Err("DSH_PLUGIN_HOST_START_TIMEOUT_MS must be greater than zero".to_owned());
+        }
+        let plugin_root = PathBuf::from(env_or("DSH_PLUGIN_ROOT", "./plugins"));
+        if plugin_root.as_os_str().is_empty() {
+            return Err("DSH_PLUGIN_ROOT must not be empty".to_owned());
+        }
         Ok(Self {
             bind_addr: env_or("DSH_BIND_ADDR", "127.0.0.1:8090"),
             model,
@@ -110,7 +134,30 @@ impl Config {
             stream_budget_bytes,
             deepseek_api_key: std::env::var("DEEPSEEK_API_KEY").ok(),
             model_base_url: env_or("DSH_MODEL_BASE_URL", "https://api.deepseek.com"),
+            plugin_host_cmd: optional_env("DSH_PLUGIN_HOST_CMD"),
+            plugin_host_args: env_or("DSH_PLUGIN_HOST_ARGS", "")
+                .split_whitespace()
+                .map(str::to_string)
+                .collect(),
+            plugin_root,
+            plugin_tool_timeout: Duration::from_millis(plugin_tool_timeout_ms),
+            plugin_host_start_timeout: Duration::from_millis(plugin_host_start_timeout_ms),
+            plugin_admin_token: optional_env("DSH_PLUGIN_ADMIN_TOKEN"),
         })
+    }
+
+    /// 是否启用插件宿主。
+    pub fn plugin_host_enabled(&self) -> bool {
+        self.plugin_host_cmd.is_some()
+    }
+
+    /// 启动日志中的宿主标识。
+    pub fn plugin_host_label(&self) -> &'static str {
+        if self.plugin_host_enabled() {
+            "enabled"
+        } else {
+            "disabled"
+        }
     }
 
     /// 模型名称，用于启动日志。
@@ -140,6 +187,14 @@ impl Config {
 
 fn env_or(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_owned())
+}
+
+/// 读取可选变量；缺失或仅空白视为未配置。
+fn optional_env(key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
 }
 
 fn parse_usize(key: &str, default: usize) -> Result<usize, String> {
