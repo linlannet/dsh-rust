@@ -89,6 +89,25 @@ pub struct Usage {
     pub output_tokens: u64,
 }
 
+/// 插件事件阶段。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginEventPhase {
+    /// 调用开始。
+    Start,
+    /// 调用结束。
+    Result,
+}
+
+impl PluginEventPhase {
+    /// 契约字符串。
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Result => "result",
+        }
+    }
+}
+
 /// 运行事件。
 #[derive(Debug, Clone, PartialEq)]
 pub enum RunEvent {
@@ -150,6 +169,19 @@ pub enum RunEvent {
         run_id: RunId,
         /// 问题项列表。
         questions: Vec<QuestionItem>,
+    },
+    /// 插件工具调用阶段。
+    PluginToolCall {
+        /// 插件 ID。
+        plugin_id: String,
+        /// 工具名（含 `plugin__` 前缀）。
+        tool_name: String,
+        /// 调用 ID。
+        tool_call_id: String,
+        /// 阶段（start/result）。
+        phase: PluginEventPhase,
+        /// 结果阶段是否成功；`start` 为 `None`。
+        success: Option<bool>,
     },
     /// 正常终止。
     Done {

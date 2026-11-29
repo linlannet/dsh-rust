@@ -9,6 +9,7 @@ use axum::response::{IntoResponse, Response};
 use dsh_types::{ErrorCode, PluginId, PluginState, PluginStatus};
 use serde::Deserialize;
 
+use crate::auth::Tenant;
 use crate::compat::dto::HarnessPlugin;
 use crate::compat::{envelope, error_response};
 use crate::router::AppState;
@@ -80,30 +81,33 @@ fn authorize_admin(
 /// `POST /api/harness/plugins/activate`：安装后激活指定插件。
 pub async fn activate(
     State(state): State<AppState>,
+    tenant: Tenant,
     payload: Result<Json<ActivateBody>, JsonRejection>,
 ) -> Response {
     let Json(body) = match payload {
         Ok(payload) => payload,
         Err(rejection) => return error_response(ErrorCode::InvalidRequest, rejection.body_text()),
     };
-    lifecycle_activate(&state, &body.plugin_id).await
+    lifecycle_activate(&state, &body.plugin_id, &tenant).await
 }
 
 /// `POST /api/harness/plugins/{pluginId}/enable`：等价于激活。
 pub async fn enable(
     State(state): State<AppState>,
+    tenant: Tenant,
     plugin_id: Result<Path<PluginId>, PathRejection>,
 ) -> Response {
     let Path(plugin_id) = match plugin_id {
         Ok(path) => path,
         Err(rejection) => return error_response(ErrorCode::InvalidRequest, rejection.body_text()),
     };
-    lifecycle_activate(&state, plugin_id.as_str()).await
+    lifecycle_activate(&state, plugin_id.as_str(), &tenant).await
 }
 
 /// `POST /api/harness/plugins/{pluginId}/disable`：等价于停用。
 pub async fn disable(
     State(state): State<AppState>,
+    tenant: Tenant,
     plugin_id: Result<Path<PluginId>, PathRejection>,
 ) -> Response {
     let Path(plugin_id) = match plugin_id {
@@ -114,7 +118,10 @@ pub async fn disable(
         return error_response(ErrorCode::Unavailable, "plugin host is not enabled");
     };
     match host.deactivate(&plugin_id).await {
-        Ok(status) => Json(envelope(to_plugin(status))).into_response(),
+        Ok(status) => {
+            record_lifecycle(&state, "deactivated", &plugin_id, &tenant).await;
+            Json(envelope(to_plugin(status))).into_response()
+        }
         Err(error) => error_response(error.code(), error.message()),
     }
 }
@@ -122,6 +129,7 @@ pub async fn disable(
 /// `POST /api/harness/plugins/{pluginId}/reload`：单插件热重载。
 pub async fn reload(
     State(state): State<AppState>,
+    tenant: Tenant,
     connect: ConnectInfo<std::net::SocketAddr>,
     headers: HeaderMap,
     plugin_id: Result<Path<PluginId>, PathRejection>,
@@ -137,7 +145,10 @@ pub async fn reload(
         return error_response(ErrorCode::Unavailable, "plugin host is not enabled");
     };
     match host.reload(&plugin_id).await {
-        Ok(status) => Json(envelope(to_plugin(status))).into_response(),
+        Ok(status) => {
+            record_lifecycle(&state, "reloaded", &plugin_id, &tenant).await;
+            Json(envelope(to_plugin(status))).into_response()
+        }
         Err(error) => error_response(error.code(), error.message()),
     }
 }
@@ -158,7 +169,7 @@ pub async fn analyze() -> Response {
     )
 }
 
-async fn lifecycle_activate(state: &AppState, plugin_id: &str) -> Response {
+async fn lifecycle_activate(state: &AppState, plugin_id: &str, tenant: &Tenant) -> Response {
     let plugin_id = match PluginId::parse(plugin_id.trim()) {
         Ok(plugin_id) => plugin_id,
         Err(error) => {
@@ -172,8 +183,27 @@ async fn lifecycle_activate(state: &AppState, plugin_id: &str) -> Response {
         return error_response(ErrorCode::Unavailable, "plugin host is not enabled");
     };
     match host.activate(&plugin_id).await {
-        Ok(status) => Json(envelope(to_plugin(status))).into_response(),
+        Ok(status) => {
+            record_lifecycle(state, "activated", &plugin_id, tenant).await;
+            Json(envelope(to_plugin(status))).into_response()
+        }
         Err(error) => error_response(error.code(), error.message()),
+    }
+}
+
+/// 记录插件生命周期事件；失败只告警，不影响主流程。
+async fn record_lifecycle(state: &AppState, action: &str, plugin_id: &PluginId, tenant: &Tenant) {
+    if let Err(error) = state
+        .service
+        .record_plugin_event(action, plugin_id.as_str(), tenant.0.as_ref())
+        .await
+    {
+        tracing::warn!(
+            target: "dsh_http",
+            plugin = %plugin_id,
+            action,
+            "write plugin lifecycle event failed: {error}"
+        );
     }
 }
 

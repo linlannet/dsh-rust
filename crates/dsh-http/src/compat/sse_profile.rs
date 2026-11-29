@@ -186,6 +186,23 @@ fn translate(stream: &mut DesktopEventStream, event: RunEvent) -> Option<(String
             })
             .to_string(),
         )),
+        RunEvent::PluginToolCall {
+            plugin_id,
+            tool_name,
+            tool_call_id,
+            phase,
+            success,
+        } => Some((
+            "plugin_tool_call".to_owned(),
+            json!({
+                "pluginId": plugin_id,
+                "toolName": tool_name,
+                "toolCallId": tool_call_id,
+                "phase": phase.as_str(),
+                "success": success,
+            })
+            .to_string(),
+        )),
         RunEvent::QuestionAsked {
             question_id,
             run_id,
@@ -429,6 +446,49 @@ mod tests {
         assert_eq!(question["questions"][0]["question"], "继续执行？");
         assert_eq!(question["questions"][0]["multiSelect"], false);
         assert_eq!(question["questions"][0]["options"][0]["label"], "是");
+    }
+
+    #[tokio::test]
+    async fn plugin_tool_call_emits_plugin_event() {
+        let (sink, rx) = channel();
+        sink.emit(started());
+        sink.emit(RunEvent::PluginToolCall {
+            plugin_id: "demo".to_owned(),
+            tool_name: "plugin__demo__now".to_owned(),
+            tool_call_id: "call-plugin-1".to_owned(),
+            phase: dsh_domain::PluginEventPhase::Start,
+            success: None,
+        });
+        sink.emit(RunEvent::PluginToolCall {
+            plugin_id: "demo".to_owned(),
+            tool_name: "plugin__demo__now".to_owned(),
+            tool_call_id: "call-plugin-1".to_owned(),
+            phase: dsh_domain::PluginEventPhase::Result,
+            success: Some(true),
+        });
+        sink.emit(RunEvent::Done {
+            finish_reason: FinishReason::Stop,
+            usage: None,
+        });
+        drop(sink);
+
+        let events = collect(rx, 65536).await;
+        assert_eq!(
+            events
+                .iter()
+                .map(|event| event.0.as_str())
+                .collect::<Vec<_>>(),
+            vec!["meta", "plugin_tool_call", "plugin_tool_call", "done"]
+        );
+        let start: serde_json::Value = serde_json::from_str(&events[1].2).expect("start");
+        assert_eq!(start["pluginId"], "demo");
+        assert_eq!(start["toolName"], "plugin__demo__now");
+        assert_eq!(start["toolCallId"], "call-plugin-1");
+        assert_eq!(start["phase"], "start");
+        assert!(start["success"].is_null());
+        let result: serde_json::Value = serde_json::from_str(&events[2].2).expect("result");
+        assert_eq!(result["phase"], "result");
+        assert_eq!(result["success"], true);
     }
 
     #[tokio::test]

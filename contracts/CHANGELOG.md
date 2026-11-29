@@ -6,6 +6,8 @@
 
 ### Added
 
+- 新增会话事件类型 `plugin_lifecycle`（`installed/activated/deactivated/reloaded/failed`）与 `plugin_tool_call`（`start/result`）；生命周期写入保留会话 `plugin-lifecycle`（不创建会话行），工具调用写入业务会话。新增 `v1/persistence/plugin-lifecycle.payload.schema.json`、`plugin-tool-call.payload.schema.json` 与 fixture `persistence/003-plugin-events`；`validate.mjs` 支持 `meta.contracts.payloads` 按事件类型校验载荷。
+- 桌面 SSE profile 新增 `plugin_tool_call`（`{pluginId,toolName,toolCallId,phase,success}`）；原生 `sse::encode` 跳过该事件，0.2.2 的 4 类 SSE 事件序列不变。
 - 新增 `POST /api/harness/plugins/{pluginId}/reload`（单插件热重载）；插件宿主支持 `DSH_PLUGIN_HOST_INSTANCES` 实例池与 `DSH_PLUGIN_CONTAINER_MODE=none|process`。
 - 插件安全：新增可选清单（`plugin.json`/`manifest.json`）与 `permissions` 声明；`DSH_PLUGIN_REQUIRE_SIGNATURE`/`DSH_PLUGIN_VERIFY_KEYS`/`DSH_PLUGIN_ENFORCE_PERMISSIONS` 控制验签与权限强制；签名算法 HMAC-SHA256（0.2.3 无新增依赖）。
 - 新增 `GET /api/sessions/{session_id}/export?format=jsonl|text`（会话事件导出）与 `GET /api/audit/sessions`（只读分页审计），均受租户隔离约束。
@@ -47,6 +49,7 @@
 
 - 除 `GET /api/harness/plugins` 的收口变更外，其余为纯增量：既有请求/响应字段、SSE 事件名与终态语义均未变更；新增端点不替换任何现有端点。
 - 原生 SSE 新增内部 `RunEvent::Started`，仅用于桌面 profile 的 `meta` 与 `agentId→runId` 登记；原生 `sse::encode` 跳过该事件，线上事件序列不变。
+- 新增内部事件 `RunEvent::PluginToolCall`：原生 `sse::encode` 跳过，仅桌面 profile 输出为 `plugin_tool_call`；`plugin_lifecycle` 仅落事件日志，不进 SSE。
 - 契约版本保持 `1.0.0-draft.1`，字段仍以 Java 基线录制结果为准。
 
 ## [1.0.0-draft.1] - 2026-11-27

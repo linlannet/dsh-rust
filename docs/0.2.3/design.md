@@ -88,7 +88,7 @@ crates/dsh-http/src/compat/
 
 ### 3.3 SSE profile 映射
 
-桌面白名单：`meta / chunk / reasoning / tool / tool_result / approval / question / finish / done / step_break / error`。新增 `approval`/`question`（本版）。映射表：
+桌面白名单：`meta / chunk / reasoning / tool / tool_result / approval / question / plugin_tool_call / finish / done / step_break / error`。新增 `approval`/`question`/`plugin_tool_call`（本版）。映射表：
 
 | `RunEvent` | 桌面 event | payload |
 | --- | --- | --- |
@@ -98,6 +98,7 @@ crates/dsh-http/src/compat/
 | `ToolCall{success/failed}` | `step_break` + `tool_result` | `{…,status}` / `{callId,toolName,result,error}` |
 | `ApprovalRequired`（新） | `approval` | `{approvalId, runId, toolName, arguments, policy}` |
 | `QuestionAsked`（新） | `question` | `{questionId, runId, questions}` |
+| `PluginToolCall`（新） | `plugin_tool_call` | `{pluginId, toolName, toolCallId, phase, success}` |
 | `AssistantCompleted`/`RunFinished` | `done` | `{sessionId, runId, finishReason, usage}` |
 | `Error` | `error` | `{code, message}` |
 | 心跳 | `: keepalive` | — |
@@ -441,6 +442,14 @@ runner 在重复调用检查后、工具查找前增加分支：`call.name == as
 - 新增事件走**新事件名**（如 `plugin_lifecycle`、`plugin_tool_call`），原生 12 类事件与 4 类 SSE 事件不变；原生客户端按白名单忽略未知事件，兼容。
 - 契约升版：新事件类型纳入 `contracts/v1` 并录制 fixture，作为冻结 1.0.0 的一部分。
 
+**实现备注（P15，已落地）**
+
+- `dsh-types` 新增 `event_type::PLUGIN_LIFECYCLE` / `PLUGIN_TOOL_CALL`，`ALL` 扩展为 14 项；`session_event.schema.json` 的开放 `type`/`payload` 不变，新增 `plugin-lifecycle.payload.schema.json` 与 `plugin-tool-call.payload.schema.json` 约束载荷。
+- `dsh-domain` 新增 `PluginEventPhase { Start, Result }` 与 `RunEvent::PluginToolCall { plugin_id, tool_name, tool_call_id, phase, success }`。
+- `dsh-case`：插件工具（`plugin__<pluginId>__<tool>`）调用前后发射 `PluginToolCall`，并以 `plugin_tool_call` 写入当前业务会话事件流（`phase=start|result`，result 带 `success`）；`record_plugin_event` 把生命周期（installed/activated/deactivated/reloaded/failed）写入保留会话 `plugin-lifecycle`，不创建会话行。
+- `dsh-http`：原生 `sse::encode` 跳过新事件，0.2.2 的 4 类 SSE 序列不变；桌面 `sse_profile` 映射为 `plugin_tool_call`。插件安装/启用/停用/重载端点写 `plugin_lifecycle`。
+- 契约：新增 `fixtures/persistence/003-plugin-events`（业务会话调用 + 生命周期），`validate.mjs` 支持 `meta.contracts.payloads` 按事件类型校验载荷；`contract_replay.rs` 新增插件事件回放。
+
 ## 十二、契约冻结 1.0.0
 
 - 本版所有新增契约（桌面兼容 schema、审批/提问 schema、插件事件扩展）全部录入 `contracts/v1`，补 fixtures，通过 `validate.mjs` 与 `contract_replay.rs`。
@@ -483,13 +492,13 @@ dsh-runtime
 | **P6** | **Sidecar 托管契约（CLI/ready/SIGTERM/退出码/smoke）** | A10/A11/A12 通过 | **已完成** |
 | P7 | 审批与权限矩阵：策略、审批单、挂起/恢复 | A13 通过 | 已完成 |
 | P8 | 人工介入：question 事件、回答端点 | A14 通过 | 已完成 |
-| P9 | 完整鉴权：多 key 管理、Bearer、白名单 | A15 通过 | 待办 |
-| P10 | 多租户：tenant 提取、行级隔离 | A16 通过 | 待办 |
-| P11 | 事件归档/清理 + 会话导出/审计 | A17/A18 通过 | 待办 |
-| P12 | 可插拔存储后端 | A19 通过 | 待办 |
-| P13 | 插件安全：签名校验、沙箱、权限声明 | A20 通过 | 待办 |
-| P14 | 宿主多实例/容器隔离 + 热重载细粒度 | A21 通过 | 待办 |
-| P15 | 插件事件流扩展（session_event + SSE） | A22 通过 | 待办 |
+| P9 | 完整鉴权：多 key 管理、Bearer、白名单 | A15 通过 | 已完成 |
+| P10 | 多租户：tenant 提取、行级隔离 | A16 通过 | 已完成 |
+| P11 | 事件归档/清理 + 会话导出/审计 | A17/A18 通过 | 已完成 |
+| P12 | 可插拔存储后端 | A19 通过 | 已完成 |
+| P13 | 插件安全：签名校验、沙箱、权限声明 | A20 通过 | 已完成 |
+| P14 | 宿主多实例/容器隔离 + 热重载细粒度 | A21 通过 | 已完成 |
+| P15 | 插件事件流扩展（session_event + SSE） | A22 通过 | 已完成 |
 | P16 | 契约冻结：录制全量 fixture、`CONTRACT_VERSION` → `1.0.0` | A23 通过 | 待办 |
 | P17 | 文档、README、全量回归 + 两仓协同发布 | A9 与门禁全绿 | 待办 |
 

@@ -6,9 +6,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use dsh_domain::{
-    ChatMessage, EventLog, FinishReason, ModelPort, ModelRequest, ModelStep, PromptSource, Role,
-    RunEvent, RunStatus, Session, SessionRepository, Tool, ToolCallStatus, ToolHook, ToolRegistry,
-    Usage,
+    ChatMessage, EventLog, FinishReason, ModelPort, ModelRequest, ModelStep, PluginEventPhase,
+    PromptSource, Role, RunEvent, RunStatus, Session, SessionRepository, Tool, ToolCallStatus,
+    ToolHook, ToolRegistry, Usage,
 };
 use dsh_types::{
     ASK_USER_QUESTION_TOOL, AgentId, ApprovalDecision, ApprovalStatus, ApprovalTicket,
@@ -510,6 +510,27 @@ impl AgentService {
                             }),
                         );
 
+                        // P15：插件工具调用进入事件流与 SSE（原生 profile 跳过）。
+                        let plugin_id = plugin_id_from_tool(&call.name);
+                        if let Some(plugin_id) = &plugin_id {
+                            sink.emit(RunEvent::PluginToolCall {
+                                plugin_id: plugin_id.clone(),
+                                tool_name: call.name.clone(),
+                                tool_call_id: call.tool_call_id.clone(),
+                                phase: PluginEventPhase::Start,
+                                success: None,
+                            });
+                            events.push(
+                                event_type::PLUGIN_TOOL_CALL,
+                                serde_json::json!({
+                                    "phase": "start",
+                                    "pluginId": plugin_id,
+                                    "toolName": call.name,
+                                    "toolCallId": call.tool_call_id,
+                                }),
+                            );
+                        }
+
                         let execution = if call.name == ASK_USER_QUESTION_TOOL {
                             let timeout = self
                                 .policy
@@ -578,6 +599,27 @@ impl AgentService {
                             }
                             ToolOutcome::Done(result) => result,
                         };
+
+                        if let Some(plugin_id) = &plugin_id {
+                            let success = execution.is_ok();
+                            sink.emit(RunEvent::PluginToolCall {
+                                plugin_id: plugin_id.clone(),
+                                tool_name: call.name.clone(),
+                                tool_call_id: call.tool_call_id.clone(),
+                                phase: PluginEventPhase::Result,
+                                success: Some(success),
+                            });
+                            events.push(
+                                event_type::PLUGIN_TOOL_CALL,
+                                serde_json::json!({
+                                    "phase": "result",
+                                    "pluginId": plugin_id,
+                                    "toolName": call.name,
+                                    "toolCallId": call.tool_call_id,
+                                    "success": success,
+                                }),
+                            );
+                        }
 
                         match execution {
                             Ok(result) => {
@@ -730,6 +772,33 @@ impl AgentService {
         let log = Arc::clone(&self.events);
         let target = session_id.clone();
         block_on_store(move || log.list_after(&target, after_seq, limit, &tenant_owned)).await
+    }
+
+    /// 记录插件生命周期事件到会话事件流（保留会话 `plugin-lifecycle`）。
+    ///
+    /// 该事件流不属于任何业务会话，用于审计与导出；不创建会话行，避免污染会话列表。
+    pub async fn record_plugin_event(
+        &self,
+        action: &str,
+        plugin_id: &str,
+        tenant: Option<&TenantId>,
+    ) -> Result<(), Error> {
+        let session_id = SessionId::parse("plugin-lifecycle").map_err(|error| {
+            Error::new(
+                ErrorCode::Internal,
+                format!("plugin lifecycle session id: {error}"),
+            )
+        })?;
+        let tenant = tenant.cloned().unwrap_or_else(default_tenant);
+        let mut event =
+            SessionEvent::pending(session_id, event_type::PLUGIN_LIFECYCLE, now_rfc3339());
+        event.payload = serde_json::json!({
+            "action": action,
+            "pluginId": plugin_id,
+        });
+        let log = Arc::clone(&self.events);
+        block_on_store(move || log.append(event, &tenant)).await?;
+        Ok(())
     }
 
     /// 审计视图：按更新时间范围分页读取会话（只读）。
@@ -1432,6 +1501,17 @@ fn new_session_id() -> SessionId {
     SessionId::parse(format!("sess-{millis}-{counter}")).expect("generated session id is valid")
 }
 
+/// 从 `plugin__<pluginId>__<tool>` 解析插件 ID。
+fn plugin_id_from_tool(name: &str) -> Option<String> {
+    let rest = name.strip_prefix("plugin__")?;
+    let (plugin_id, _tool) = rest.split_once("__")?;
+    if plugin_id.is_empty() {
+        None
+    } else {
+        Some(plugin_id.to_owned())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1440,7 +1520,7 @@ mod tests {
 
     use dsh_domain::{
         BoxFuture, EventLog, HookDecision, HookOutcome, ModelRequest, ModelStep, PromptSource,
-        Role, ToolHook, ToolRegistry,
+        Role, Tool, ToolHook, ToolRegistry,
     };
     use dsh_infra::{
         ClockTool, EchoTool, FakeModel, FakeScript, InMemorySessionEventLog,
@@ -1538,6 +1618,111 @@ mod tests {
                 .count(),
             2
         );
+    }
+
+    #[tokio::test]
+    async fn plugin_tool_call_emits_and_persists_events() {
+        struct PluginNow;
+        impl Tool for PluginNow {
+            fn descriptor(&self) -> ToolDescriptor {
+                ToolDescriptor::new("plugin__demo__now", "插件时间", JsonSchema::empty_object())
+            }
+
+            fn call(&self, _arguments: JsonValue) -> Result<JsonValue, Error> {
+                Ok(serde_json::json!({"now": "2026-11-29T00:00:00Z"}))
+            }
+        }
+
+        struct PluginModel;
+        impl ModelPort for PluginModel {
+            fn step<'a>(
+                &'a self,
+                _request: ModelRequest,
+            ) -> BoxFuture<'a, Result<ModelStep, Error>> {
+                Box::pin(async move {
+                    Ok(ModelStep::ToolCalls {
+                        calls: vec![ToolCallRequest {
+                            tool_call_id: "call-plugin-1".to_owned(),
+                            name: "plugin__demo__now".to_owned(),
+                            arguments: serde_json::json!({}),
+                        }],
+                        text: None,
+                    })
+                })
+            }
+
+            fn name(&self) -> &'static str {
+                "plugin"
+            }
+        }
+
+        let registry = ToolRegistry::default();
+        registry.register(Arc::new(PluginNow));
+        let log = Arc::new(InMemorySessionEventLog::default());
+        let service = AgentService::new(
+            Arc::new(PluginModel),
+            Arc::new(registry),
+            Arc::new(InMemorySessionRepository::default()),
+            log.clone(),
+            Arc::new(RunRegistry::default()),
+            RunnerConfig {
+                max_steps: 1,
+                tool_timeout: Duration::from_secs(2),
+                model_timeout: Duration::from_secs(2),
+            },
+        );
+        let sink = CollectSink::default();
+        let outcome = service
+            .run(RunRequest::new(agent(), "time"), &sink, None)
+            .await
+            .expect("run");
+
+        let plugin_events: Vec<_> = sink
+            .events()
+            .into_iter()
+            .filter_map(|event| match event {
+                RunEvent::PluginToolCall {
+                    plugin_id,
+                    phase,
+                    success,
+                    ..
+                } => Some((plugin_id, phase, success)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            plugin_events,
+            vec![
+                ("demo".to_owned(), PluginEventPhase::Start, None),
+                ("demo".to_owned(), PluginEventPhase::Result, Some(true)),
+            ]
+        );
+
+        let stored = log
+            .list_after(&outcome.session_id, 0, 100, test_tenant())
+            .expect("list");
+        let persisted: Vec<_> = stored
+            .iter()
+            .filter(|event| event.event_type == event_type::PLUGIN_TOOL_CALL)
+            .collect();
+        assert_eq!(persisted.len(), 2);
+        assert_eq!(persisted[0].payload["phase"], "start");
+        assert_eq!(persisted[0].payload["pluginId"], "demo");
+        assert_eq!(persisted[1].payload["phase"], "result");
+        assert_eq!(persisted[1].payload["success"], true);
+
+        service
+            .record_plugin_event("activated", "demo", None)
+            .await
+            .expect("record lifecycle");
+        let lifecycle_session = SessionId::parse("plugin-lifecycle").expect("session id");
+        let lifecycle = log
+            .list_after(&lifecycle_session, 0, 10, test_tenant())
+            .expect("list lifecycle");
+        assert_eq!(lifecycle.len(), 1);
+        assert_eq!(lifecycle[0].event_type, event_type::PLUGIN_LIFECYCLE);
+        assert_eq!(lifecycle[0].payload["action"], "activated");
+        assert_eq!(lifecycle[0].payload["pluginId"], "demo");
     }
 
     #[tokio::test]

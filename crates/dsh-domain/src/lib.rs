@@ -15,7 +15,7 @@ pub use hook::{HookDecision, HookOutcome, ToolHook};
 pub use model::{BoxFuture, ChatMessage, ModelPort, ModelRequest, ModelStep, Role};
 pub use ports::{EventLog, SessionRepository};
 pub use prompt::PromptSource;
-pub use run::{FinishReason, RunEvent, RunStatus, ToolCallStatus, Usage};
+pub use run::{FinishReason, PluginEventPhase, RunEvent, RunStatus, ToolCallStatus, Usage};
 pub use session::Session;
 pub use tool::Tool;
 pub use tool_registry::ToolRegistry;

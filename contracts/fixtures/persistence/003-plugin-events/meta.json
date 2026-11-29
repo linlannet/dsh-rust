@@ -1,0 +1,21 @@
+{
+  "scenario": "persistence/003-plugin-events",
+  "contracts": {
+    "event": "v1/persistence/session-event.schema.json",
+    "payloads": {
+      "plugin_lifecycle": "v1/persistence/plugin-lifecycle.payload.schema.json",
+      "plugin_tool_call": "v1/persistence/plugin-tool-call.payload.schema.json"
+    }
+  },
+  "origin": "handwritten-sample",
+  "recorded": false,
+  "capturedAt": null,
+  "source": {
+    "repo": null,
+    "commit": null,
+    "endpoint": "session event log"
+  },
+  "normalized": ["eventId", "timestamp", "sessionId", "toolCallId"],
+  "redacted": [],
+  "notes": "业务会话写入 plugin_tool_call（start/result）；插件生命周期写入保留会话 plugin-lifecycle，不创建会话行。"
+}

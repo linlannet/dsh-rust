@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.persistence.plugin-tool-call.payload",
+  "title": "PluginToolCallPayload",
+  "description": "plugin_tool_call 事件载荷；phase=start 时为调用开始，phase=result 时携带 success。",
+  "type": "object",
+  "required": ["phase", "pluginId", "toolName", "toolCallId"],
+  "properties": {
+    "phase": { "type": "string", "enum": ["start", "result"] },
+    "pluginId": { "$ref": "../common/identifiers.schema.json#/$defs/id" },
+    "toolName": { "type": "string", "minLength": 1 },
+    "toolCallId": { "$ref": "../common/identifiers.schema.json#/$defs/id" },
+    "success": { "type": "boolean" }
+  },
+  "additionalProperties": true
+}

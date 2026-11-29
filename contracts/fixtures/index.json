@@ -176,6 +176,19 @@
       "status": "handwritten-sample"
     },
     {
+      "id": "persistence.plugin.003-plugin-events",
+      "path": "persistence/003-plugin-events",
+      "tags": [
+        "persistence",
+        "plugin"
+      ],
+      "appliesTo": [
+        "java",
+        "rust"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
       "id": "http.desktop.001-config-effective",
       "path": "http/desktop/001-config-effective",
       "tags": [

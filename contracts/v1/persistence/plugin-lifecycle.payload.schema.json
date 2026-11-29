@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.persistence.plugin-lifecycle.payload",
+  "title": "PluginLifecyclePayload",
+  "description": "plugin_lifecycle 事件载荷；记录插件安装、启用、停用、重载与失败。",
+  "type": "object",
+  "required": ["action", "pluginId"],
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": ["installed", "activated", "deactivated", "reloaded", "failed"]
+    },
+    "pluginId": { "$ref": "../common/identifiers.schema.json#/$defs/id" },
+    "version": { "type": "string", "minLength": 1 }
+  },
+  "additionalProperties": true
+}

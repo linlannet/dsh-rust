@@ -140,12 +140,14 @@ fn budget_exceeded_data(budget: usize) -> String {
     .to_string()
 }
 
-/// 编码原生契约事件；`Started`/`ApprovalRequired`/`QuestionAsked` 不属于原生 SSE，返回 `None` 表示跳过。
+/// 编码原生契约事件；`Started`/`ApprovalRequired`/`QuestionAsked`/`PluginToolCall`
+/// 不属于原生 SSE，返回 `None` 表示跳过。
 fn encode(event: &RunEvent) -> Option<(&'static str, String)> {
     match event {
         RunEvent::Started { .. }
         | RunEvent::ApprovalRequired { .. }
-        | RunEvent::QuestionAsked { .. } => None,
+        | RunEvent::QuestionAsked { .. }
+        | RunEvent::PluginToolCall { .. } => None,
         RunEvent::Chunk { message_id, delta } => Some((
             "chunk",
             json!({"messageId": message_id, "delta": delta}).to_string(),

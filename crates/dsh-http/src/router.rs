@@ -603,7 +603,8 @@ impl EventSink for AgentRunSink {
             RunEvent::Chunk { .. }
             | RunEvent::ToolCall { .. }
             | RunEvent::ApprovalRequired { .. }
-            | RunEvent::QuestionAsked { .. } => {}
+            | RunEvent::QuestionAsked { .. }
+            | RunEvent::PluginToolCall { .. } => {}
         }
         self.inner.emit(event);
     }
@@ -685,6 +686,7 @@ async fn session_events(
 /// 安装并激活插件；`sourcePath` 越界返回 `invalid_request`，宿主故障返回 `unavailable`。
 async fn plugin_install(
     State(state): State<AppState>,
+    Tenant(tenant): Tenant,
     connect: ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     payload: Result<Json<PluginInstallRequest>, JsonRejection>,
@@ -714,16 +716,52 @@ async fn plugin_install(
         .install(install)
         .await
         .map_err(|error| HttpError::from(error).with_trace(Some(trace_id.clone())))?;
+    record_plugin_lifecycle(
+        &state,
+        "installed",
+        request.plugin_id.as_str(),
+        tenant.as_ref(),
+    )
+    .await;
     let status = plugins
         .activate(&request.plugin_id)
         .await
         .map_err(|error| HttpError::from(error).with_trace(Some(trace_id)))?;
+    record_plugin_lifecycle(
+        &state,
+        "activated",
+        request.plugin_id.as_str(),
+        tenant.as_ref(),
+    )
+    .await;
     Ok(Json(status))
+}
+
+/// 记录插件生命周期事件；失败只告警。
+async fn record_plugin_lifecycle(
+    state: &AppState,
+    action: &str,
+    plugin_id: &str,
+    tenant: Option<&dsh_types::TenantId>,
+) {
+    if let Err(error) = state
+        .service
+        .record_plugin_event(action, plugin_id, tenant)
+        .await
+    {
+        tracing::warn!(
+            target: "dsh_http",
+            plugin = %plugin_id,
+            action,
+            "write plugin lifecycle event failed: {error}"
+        );
+    }
 }
 
 /// 停用插件（幂等）；未知插件返回 `not_found`。
 async fn plugin_deactivate(
     State(state): State<AppState>,
+    Tenant(tenant): Tenant,
     connect: ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     plugin_id: Result<Path<PluginId>, PathRejection>,
@@ -739,6 +777,7 @@ async fn plugin_deactivate(
         .deactivate(&plugin_id)
         .await
         .map_err(|error| HttpError::from(error).with_trace(Some(trace_id)))?;
+    record_plugin_lifecycle(&state, "deactivated", plugin_id.as_str(), tenant.as_ref()).await;
     Ok(Json(status))
 }
 

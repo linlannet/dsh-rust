@@ -1,6 +1,6 @@
 # DeepSeek Harness Rust v0.2.3 任务清单：桌面接入 + 能力补全
 
-> 依赖：0.2.2 ｜ 覆盖：`spec.md` §2–§8（验收 A1–A23）｜ 状态：P1–P14 已完成，其余待办
+> 依赖：0.2.2 ｜ 覆盖：`spec.md` §2–§8（验收 A1–A23）｜ 状态：P1–P15 已完成，其余待办
 >
 > **范围声明**：本版吸收原 0.2.4 与「后续」的全部已知范围——审批矩阵、人工介入、完整鉴权、多租户、事件治理、可插拔存储、插件安全、宿主多实例/热重载、会话导出审计、插件事件流扩展、契约冻结 1.0.0。不再保留独立的 0.2.4 / 后续版本。
 >
@@ -24,7 +24,7 @@
 | P12 | 可插拔存储后端 | A19 通过 | 已完成 |
 | P13 | 插件安全（签名/沙箱/权限声明） | A20 通过 | 已完成 |
 | P14 | 宿主多实例/容器隔离 + 热重载细粒度 | A21 通过 | 已完成 |
-| P15 | 插件事件流扩展（session_event + SSE） | A22 通过 | 待办 |
+| P15 | 插件事件流扩展（session_event + SSE） | A22 通过 | 已完成 |
 | P16 | 契约冻结（全量 fixture + `CONTRACT_VERSION`→1.0.0） | A23 通过 | 待办 |
 | P17 | 文档、README、全量回归 + 两仓协同发布 | A9 与门禁全绿 | 待办 |
 
@@ -178,9 +178,11 @@
 
 ## P15 插件事件流扩展
 
-- [ ] 新增事件类型：`plugin_lifecycle`（installed/activated/deactivated/failed）、`plugin_tool_call`（start/result）；写入 `session_event`；验收：迁移/存储支持
-- [ ] 扩展 SSE：新事件名输出，原生 `sse::encode` 不变；桌面 profile 按需映射或忽略；验收：原生契约测试不变
-- [ ] 契约 schema + fixtures 录入 `contracts/v1`，纳入 `validate.mjs` 与 `contract_replay.rs`；验收：回放通过
+> **已完成。** `plugin_tool_call` 写入业务会话事件流；`plugin_lifecycle` 写入保留会话 `plugin-lifecycle`（不创建会话行）。原生 SSE 契约不变，桌面 `sse_profile` 新增 `plugin_tool_call`。
+
+- [x] 新增事件类型：`plugin_lifecycle`（installed/activated/deactivated/reloaded/failed）、`plugin_tool_call`（start/result）；写入 `session_event`；验收：迁移/存储支持
+- [x] 扩展 SSE：新事件名输出，原生 `sse::encode` 不变；桌面 profile 按需映射或忽略；验收：原生契约测试不变
+- [x] 契约 schema + fixtures 录入 `contracts/v1`，纳入 `validate.mjs` 与 `contract_replay.rs`；验收：回放通过
 
 ## P16 契约冻结 1.0.0
 
