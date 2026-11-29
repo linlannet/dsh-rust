@@ -205,6 +205,12 @@ pub fn build_router(state: AppState) -> Router {
             get(get_policies).put(put_policies),
         )
         .route(
+            crate::routes::SETTINGS_API_KEYS,
+            get(compat::api_keys::list)
+                .post(compat::api_keys::add)
+                .delete(compat::api_keys::remove),
+        )
+        .route(
             crate::routes::QUESTIONS_PENDING,
             get(compat::question::pending),
         )

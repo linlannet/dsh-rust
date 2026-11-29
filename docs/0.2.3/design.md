@@ -145,6 +145,14 @@ crates/dsh-http/src/compat/
 - 未配置时不校验（与 0.2.2 一致，External 开箱即用）。
 - 与 `DSH_PLUGIN_ADMIN_TOKEN` 职责分离：前者管 API 访问，后者管插件管理端点。
 
+**实现备注（P9，已落地）**
+
+- `AuthConfig`（`crates/dsh-http/src/auth.rs`）内部为 `Arc<RwLock<HashMap<key, KeyEntry>>>`，运行期可增删；`DSH_API_KEY` 与 `DSH_API_KEYS` 均按逗号拆分并支持 `key[:tenant]`。
+- `DSH_API_KEYS_FILE`（可选）：每行 `key[:tenant]`，忽略空行与 `#` 注释；启动时载入并与环境变量合并（环境变量优先）。运行期新增的 key 与文件来源的 key 会回写该文件（Unix 下权限 0600），环境变量注入的 key **不落盘**。
+- 管理端点返回 `ApiKeyInfo { id, hint, tenant, source, createdAt }`：`hint` 仅保留首尾 4 字符，`id` 为不可逆指纹，用于 DELETE；响应永不回显原始 key。
+- 管理端点鉴权复用 `DSH_PLUGIN_ADMIN_TOKEN`（`x-plugin-admin-token`）或回环；与业务 API Key 完全分离，避免两套凭证语义混淆。
+- 白名单按方法判定：仅 `GET /health` 与 `GET /api/harness/config/effective` 豁免，其它方法（含 POST /health）仍需 key。
+
 ### 4.2 多租户隔离（本版交付）
 
 - `tenant_id` 来源：`X-Tenant-Id` 头（External 多租户场景）或桌面在 spawn 时注入（Managed 单租户固定值）。缺失时归默认租户 `default`。

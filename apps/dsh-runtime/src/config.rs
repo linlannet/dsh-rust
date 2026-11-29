@@ -70,6 +70,8 @@ pub struct Config {
     pub api_key: Option<String>,
     /// 多 API Key（逗号分隔 `key[:tenant]`）；与 `api_key` 合并启用多租户鉴权。
     pub api_keys: Option<String>,
+    /// API Key 受限文件（每行 `key[:tenant]`）；运行期增删会回写该文件。
+    pub api_keys_file: Option<PathBuf>,
     /// CORS 允许的 Origin 白名单；为空表示回显任意 Origin（本机桌面场景）。
     pub cors_origins: Vec<String>,
     /// 兼容面严格模式：未实现端点返回 404 而非降级响应。
@@ -173,6 +175,7 @@ impl Config {
             .clone()
             .or_else(|| optional_env("DSH_API_KEY"));
         let api_keys = optional_env("DSH_API_KEYS");
+        let api_keys_file = optional_env("DSH_API_KEYS_FILE").map(PathBuf::from);
         let cors_origins: Vec<String> = env_or("DSH_CORS_ORIGINS", "")
             .split(',')
             .map(str::trim)
@@ -218,6 +221,7 @@ impl Config {
             plugin_admin_token: optional_env("DSH_PLUGIN_ADMIN_TOKEN"),
             api_key,
             api_keys,
+            api_keys_file,
             cors_origins,
             compat_strict,
             tool_policy,

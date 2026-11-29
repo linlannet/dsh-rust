@@ -7,6 +7,7 @@
 //! 0.2.2 原生端点（`/api/agent/*`、`/api/sessions/*`、`/health`）不使用本层信封，
 //! 保持既有契约不变（见 docs/0.2.3/design.md §一）。
 
+pub mod api_keys;
 pub mod approval;
 pub mod desktop;
 pub mod dto;

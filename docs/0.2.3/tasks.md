@@ -1,6 +1,6 @@
 # DeepSeek Harness Rust v0.2.3 任务清单：桌面接入 + 能力补全
 
-> 依赖：0.2.2 ｜ 覆盖：`spec.md` §2–§8（验收 A1–A23）｜ 状态：P1–P8 已完成，其余待办
+> 依赖：0.2.2 ｜ 覆盖：`spec.md` §2–§8（验收 A1–A23）｜ 状态：P1–P9 已完成，其余待办
 >
 > **范围声明**：本版吸收原 0.2.4 与「后续」的全部已知范围——审批矩阵、人工介入、完整鉴权、多租户、事件治理、可插拔存储、插件安全、宿主多实例/热重载、会话导出审计、插件事件流扩展、契约冻结 1.0.0。不再保留独立的 0.2.4 / 后续版本。
 >
@@ -18,7 +18,7 @@
 | **P6** | **Sidecar 托管契约（CLI/ready/SIGTERM/退出码/smoke）** | A10/A11/A12 通过 | **已完成** |
 | P7 | 审批与权限矩阵（策略/审批单/挂起恢复） | A13 通过 | 已完成 |
 | P8 | 人工介入（question 事件/回答端点） | A14 通过 | 已完成 |
-| P9 | 完整鉴权（多 key/Bearer/白名单） | A15 通过 | 待办 |
+| P9 | 完整鉴权（多 key/Bearer/白名单） | A15 通过 | 已完成 |
 | P10 | 多租户（tenant 提取/行级隔离） | A16 通过 | 待办 |
 | P11 | 事件归档/清理 + 会话导出/审计 | A17/A18 通过 | 待办 |
 | P12 | 可插拔存储后端 | A19 通过 | 待办 |
@@ -124,11 +124,13 @@
 
 ## P9 完整鉴权
 
-- [ ] `DSH_API_KEY` 支持逗号分隔多值；内存 key 存储（受限文件可选持久化 `DSH_API_KEYS_FILE`）；key 不落日志、不落普通存储
-- [ ] 管理端点 `GET/POST/DELETE /api/harness/settings/api-keys`（需 `DSH_PLUGIN_ADMIN_TOKEN` 或回环）增删 key；验收：集成测试增删查
-- [ ] 中间件同时校验 `X-API-Key` 与 `Authorization: Bearer`；免鉴权白名单 `GET /health`、`GET /api/harness/config/effective`；错误 key `401 + A0401`；验收：单测 + 集成
-- [ ] 未配置 `DSH_API_KEY` 时不校验（0.2.2 行为不变）；验收：既有 External 测试全绿
-- [ ] 与 `DSH_PLUGIN_ADMIN_TOKEN` 职责分离文档化；验收：`sidecar-smoke` 补 401 断言（A10）
+> **已完成。** 实现见 `crates/dsh-http/src/auth.rs` 与 `compat/api_keys.rs`；`AuthConfig` 运行期可变，响应只返回掩码与指纹。
+
+- [x] `DSH_API_KEY` 支持逗号分隔多值；内存 key 存储（受限文件可选持久化 `DSH_API_KEYS_FILE`）；key 不落日志、不落普通存储
+- [x] 管理端点 `GET/POST/DELETE /api/harness/settings/api-keys`（需 `DSH_PLUGIN_ADMIN_TOKEN` 或回环）增删 key；验收：集成测试增删查
+- [x] 中间件同时校验 `X-API-Key` 与 `Authorization: Bearer`；免鉴权白名单 `GET /health`、`GET /api/harness/config/effective`；错误 key `401 + A0401`；验收：单测 + 集成
+- [x] 未配置 `DSH_API_KEY` 时不校验（0.2.2 行为不变）；验收：既有 External 测试全绿
+- [x] 与 `DSH_PLUGIN_ADMIN_TOKEN` 职责分离文档化；验收：`sidecar-smoke` 补 401 断言（A10）
 
 ## P10 多租户隔离
 

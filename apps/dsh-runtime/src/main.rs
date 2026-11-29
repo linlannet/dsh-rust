@@ -149,8 +149,11 @@ async fn run(overrides: cli::Overrides) -> Result<(), String> {
     }
     let service = Arc::new(agent);
 
-    let auth = AuthConfig::from_config(config.api_key.as_deref(), config.api_keys.as_deref());
+    let auth = AuthConfig::from_config(config.api_key.as_deref(), config.api_keys.as_deref())
+        .with_keys_file(config.api_keys_file.clone())
+        .map_err(|error| format!("配置无效：{error}"))?;
     let auth_enabled = auth.enabled();
+    let auth_key_count = auth.len();
     let mut state = AppState::new(Arc::clone(&service))
         .with_stream_budget(config.stream_budget_bytes)
         .with_auth(auth)
@@ -177,6 +180,7 @@ async fn run(overrides: cli::Overrides) -> Result<(), String> {
         plugin_root = %config.plugin_root.display(),
         plugins = plugin_count,
         api_key_set = auth_enabled,
+        api_key_count = auth_key_count,
         desktop_compat = true,
         compat_strict = config.compat_strict,
         tool_policy_rules = policy.snapshot().rules.len(),

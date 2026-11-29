@@ -2,7 +2,7 @@
 //! 模拟 dsh-desktop 的 Managed 拉起逻辑——spawn → 读 stdout 首行 ready →
 //! 用 ready 上报的端口访问健康检查 → 发 SIGTERM → 断言退出码 0。
 //!
-//! 对应 `spec.md` A10/A11（401 鉴权断言待 P5 接入 `DSH_API_KEY` 中间件后补充）。
+//! 对应 `spec.md` A10/A11：鉴权 401/200、白名单与 SIGTERM 优雅退出。
 
 #![cfg(unix)]
 
@@ -103,6 +103,24 @@ fn sidecar_handshake_and_graceful_shutdown() {
     assert!(
         resp.contains("200"),
         "health should return 200, got: {resp}"
+    );
+
+    // 2.1) A10：受保护端点缺 key → 401 + A0401；带 key → 200。
+    let resp = http_get(port, "/api/harness/console/sessions", None);
+    assert!(
+        resp.contains("401") && resp.contains("A0401"),
+        "protected endpoint without key should return 401/A0401, got: {resp}"
+    );
+    let resp = http_get(port, "/api/harness/console/sessions", Some("smoke-key"));
+    assert!(
+        resp.contains("200"),
+        "protected endpoint with key should return 200, got: {resp}"
+    );
+    // 2.2) 白名单：config/effective 免鉴权（桌面 readHealth 轮询）。
+    let resp = http_get(port, "/api/harness/config/effective", None);
+    assert!(
+        resp.contains("200"),
+        "config/effective should be exempt from auth, got: {resp}"
     );
 
     // 3) 发 SIGTERM，≤12s 内优雅退出且退出码为 0。

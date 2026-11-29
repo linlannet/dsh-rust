@@ -55,6 +55,8 @@ pub mod routes {
     pub const APPROVAL_REJECT: &str = "/api/harness/approvals/{approval_id}/reject";
     /// 桌面端：工具策略读取/替换（需管理 token 或回环）。
     pub const SETTINGS_POLICIES: &str = "/api/harness/settings/policies";
+    /// 管理端：API Key 列表/新增/删除（需管理 token 或回环）。
+    pub const SETTINGS_API_KEYS: &str = "/api/harness/settings/api-keys";
     /// 桌面端：待回答问题列表。
     pub const QUESTIONS_PENDING: &str = "/api/harness/questions/runtime/pending";
     /// 桌面端：提交回答（桌面实际调用路径）。

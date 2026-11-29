@@ -5,10 +5,12 @@
 //! 原生端点（`/api/sessions/*`、`/api/agent/*`）的业务错误走原生 `{code}` 契约，
 //! 仅 `/api/harness/**` 兼容面使用 A 编码信封。
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
+use axum::extract::ConnectInfo;
 use axum::http::{HeaderMap, Request, StatusCode};
 use dsh_case::{AgentService, RunRegistry, RunnerConfig, ToolRegistry};
 use dsh_domain::Tool;
@@ -59,6 +61,11 @@ async fn request(
         builder = builder.header("content-type", "application/json");
     }
     let request = builder.body(Body::from(body.to_owned())).expect("request");
+    let mut request = request;
+    // 管理端点（回环判定）依赖 ConnectInfo；测试统一注入回环地址。
+    request
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 54321))));
     let response = app.oneshot(request).await.expect("response");
     let status = response.status();
     let resp_headers = response.headers().clone();
@@ -158,8 +165,90 @@ async fn auth_enabled_rejects_invalid_key() {
     let (status, _headers, json) = request(
         app,
         "GET",
-        "/api/harness/config/effective",
+        "/api/harness/console/sessions",
         key_header("wrong"),
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{json}");
+    assert_eq!(json["code"], "A0401");
+}
+
+#[tokio::test]
+async fn config_effective_is_exempt_from_auth() {
+    // 白名单：桌面 readHealth 轮询不携带 key 也能读。
+    let app = app_with_auth(AuthConfig::from_config(Some("secret"), None));
+    let (status, _headers, json) = request(
+        app,
+        "GET",
+        "/api/harness/config/effective",
+        HeaderMap::new(),
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["code"], "00000");
+}
+
+#[tokio::test]
+async fn api_key_management_lists_adds_and_deletes() {
+    let app = app_with_auth(AuthConfig::from_config(Some("secret"), None));
+
+    // 初始只有环境变量 key，且只返回掩码。
+    let (status, _h, json) = request(
+        app.clone(),
+        "GET",
+        "/api/harness/settings/api-keys",
+        key_header("secret"),
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["code"], "00000");
+    assert_eq!(json["data"].as_array().expect("array").len(), 1);
+    assert!(!json["data"][0]["hint"].as_str().unwrap().contains("secret"));
+
+    // 新增 managed key，并立即用于受保护端点。
+    let (status, _h, json) = request(
+        app.clone(),
+        "POST",
+        "/api/harness/settings/api-keys",
+        key_header("secret"),
+        r#"{"key":"runtime-key-123","tenant":"tenant-x"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["data"]["tenant"], "tenant-x");
+    let id = json["data"]["id"].as_str().expect("id").to_owned();
+
+    let (status, _h, json) = request(
+        app.clone(),
+        "GET",
+        "/api/harness/console/sessions",
+        key_header("runtime-key-123"),
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["code"], "00000");
+
+    // 删除后该 key 立即失效。
+    let (status, _h, json) = request(
+        app.clone(),
+        "DELETE",
+        "/api/harness/settings/api-keys",
+        key_header("secret"),
+        &format!(r#"{{"id":"{id}"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["data"]["removed"], true);
+
+    let (status, _h, json) = request(
+        app,
+        "GET",
+        "/api/harness/console/sessions",
+        key_header("runtime-key-123"),
         "",
     )
     .await;
