@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 pub enum ErrorCode {
     /// 请求非法。
     InvalidRequest,
+    /// 未认证或凭证无效。
+    Unauthorized,
     /// 资源不存在。
     NotFound,
     /// 状态冲突。
@@ -33,6 +35,7 @@ impl ErrorCode {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::InvalidRequest => "invalid_request",
+            Self::Unauthorized => "unauthorized",
             Self::NotFound => "not_found",
             Self::Conflict => "conflict",
             Self::Timeout => "timeout",
@@ -130,6 +133,7 @@ mod tests {
     fn error_codes_use_contract_strings() {
         let cases = [
             (ErrorCode::InvalidRequest, "invalid_request"),
+            (ErrorCode::Unauthorized, "unauthorized"),
             (ErrorCode::NotFound, "not_found"),
             (ErrorCode::Conflict, "conflict"),
             (ErrorCode::Timeout, "timeout"),

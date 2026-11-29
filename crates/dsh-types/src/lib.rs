@@ -7,14 +7,19 @@ pub mod content;
 pub mod error;
 pub mod ids;
 pub mod plugin;
+pub mod policy;
 pub mod session_event;
 pub mod time;
 pub mod tool;
 
 pub use content::ContentBlock;
 pub use error::{Error, ErrorCode};
-pub use ids::{AgentId, Id, IdError, RunId, SessionId, ToolCallId};
+pub use ids::{AgentId, Id, IdError, RunId, SessionId, TenantId, ToolCallId};
 pub use plugin::{PluginId, PluginState, PluginStatus};
+pub use policy::{
+    ApprovalDecision, ApprovalStatus, ApprovalTicket, PolicyAction, PolicyCondition,
+    PolicyDecision, PolicyRule, TimeoutAction, ToolPolicy, tool_name_matches,
+};
 pub use session_event::{SessionEvent, event_type};
 pub use time::{format_rfc3339, now_rfc3339};
 pub use tool::{JsonSchema, JsonValue, ToolCallRequest, ToolDescriptor};

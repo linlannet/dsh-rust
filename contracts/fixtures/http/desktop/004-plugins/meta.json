@@ -1,0 +1,17 @@
+{
+  "scenario": "http/desktop/004-plugins",
+  "contracts": {
+    "request": "v1/http/desktop/empty-request.schema.json",
+    "response": "v1/http/desktop/plugins.response.schema.json"
+  },
+  "origin": "handwritten-sample",
+  "recorded": false,
+  "capturedAt": null,
+  "source": {
+    "repo": null,
+    "commit": null,
+    "endpoint": "GET /api/harness/plugins"
+  },
+  "normalized": ["pluginId", "installedAt"],
+  "redacted": ["apiKey", "authorization"]
+}

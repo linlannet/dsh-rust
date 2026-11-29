@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.config-effective.response",
+  "title": "ConfigEffectiveEnvelope",
+  "description": "GET /api/harness/config/effective 响应：统一信封包裹 config-effective。",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "properties": {
+        "data": { "$ref": "config-effective.schema.json" }
+      }
+    }
+  ]
+}

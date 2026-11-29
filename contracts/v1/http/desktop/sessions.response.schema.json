@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.sessions.response",
+  "title": "DesktopSessionsEnvelope",
+  "description": "GET /api/harness/console/sessions 响应：统一信封包裹 SessionSummary 数组（空库为 []）。",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": { "$ref": "session-summary.schema.json" }
+        }
+      }
+    }
+  ]
+}

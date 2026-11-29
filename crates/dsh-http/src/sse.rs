@@ -108,19 +108,24 @@ impl futures_util::Stream for RunEventStream {
         if self.finished {
             return Poll::Ready(None);
         }
-        match self.rx.poll_recv(cx) {
-            Poll::Pending => Poll::Pending,
-            Poll::Ready(None) => Poll::Ready(None),
-            Poll::Ready(Some(event)) => {
-                let (name, data) = encode(&event);
-                let size = name.len() + data.len();
-                if self.emitted_bytes + size > self.budget {
-                    self.finished = true;
-                    let data = budget_exceeded_data(self.budget);
-                    return Poll::Ready(Some(Ok(self.next_event("error", data))));
+        loop {
+            match self.rx.poll_recv(cx) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(None) => return Poll::Ready(None),
+                Poll::Ready(Some(event)) => {
+                    // `Started` 只服务桌面 profile；原生契约不变，直接跳过。
+                    let Some((name, data)) = encode(&event) else {
+                        continue;
+                    };
+                    let size = name.len() + data.len();
+                    if self.emitted_bytes + size > self.budget {
+                        self.finished = true;
+                        let data = budget_exceeded_data(self.budget);
+                        return Poll::Ready(Some(Ok(self.next_event("error", data))));
+                    }
+                    self.emitted_bytes += size;
+                    return Poll::Ready(Some(Ok(self.next_event(name, data))));
                 }
-                self.emitted_bytes += size;
-                Poll::Ready(Some(Ok(self.next_event(name, data))))
             }
         }
     }
@@ -135,12 +140,14 @@ fn budget_exceeded_data(budget: usize) -> String {
     .to_string()
 }
 
-fn encode(event: &RunEvent) -> (&'static str, String) {
+/// 编码原生契约事件；`Started`/`ApprovalRequired` 不属于原生 SSE，返回 `None` 表示跳过。
+fn encode(event: &RunEvent) -> Option<(&'static str, String)> {
     match event {
-        RunEvent::Chunk { message_id, delta } => (
+        RunEvent::Started { .. } | RunEvent::ApprovalRequired { .. } => None,
+        RunEvent::Chunk { message_id, delta } => Some((
             "chunk",
             json!({"messageId": message_id, "delta": delta}).to_string(),
-        ),
+        )),
         RunEvent::ToolCall {
             tool_call_id,
             name,
@@ -163,7 +170,7 @@ fn encode(event: &RunEvent) -> (&'static str, String) {
             if let Some(error) = error {
                 data["error"] = serde_json::to_value(error).unwrap_or_default();
             }
-            ("tool_call", data.to_string())
+            Some(("tool_call", data.to_string()))
         }
         RunEvent::Done {
             finish_reason,
@@ -176,14 +183,14 @@ fn encode(event: &RunEvent) -> (&'static str, String) {
                     "outputTokens": usage.output_tokens
                 });
             }
-            ("done", data.to_string())
+            Some(("done", data.to_string()))
         }
         RunEvent::Error { error, trace_id } => {
             let mut data = serde_json::to_value(error).unwrap_or_default();
             if let Some(trace_id) = trace_id {
                 data["traceId"] = json!(trace_id);
             }
-            ("error", data.to_string())
+            Some(("error", data.to_string()))
         }
     }
 }

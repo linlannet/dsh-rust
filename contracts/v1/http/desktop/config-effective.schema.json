@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.config-effective",
+  "title": "ConfigEffective",
+  "description": "GET /api/harness/config/effective 的 data 体；桌面 readHealth 仅校验 HTTP 200 与信封 code=00000。",
+  "type": "object",
+  "required": ["version", "contractVersion", "runtime", "capabilities"],
+  "properties": {
+    "version": { "type": "string" },
+    "contractVersion": { "type": "string" },
+    "runtime": { "type": "string" },
+    "capabilities": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,5 +1,8 @@
 //! HTTP 与 SSE 接入层。
 
+pub mod auth;
+pub mod compat;
+pub mod cors;
 pub mod dto;
 pub mod error;
 pub mod router;
@@ -8,7 +11,7 @@ pub mod trace;
 
 /// 对外路由常量。
 pub mod routes {
-    /// 健康检查。
+    /// 健康检查（免鉴权）。
     pub const HEALTH: &str = "/health";
     /// 阻塞式 Agent 消息。
     pub const AGENT_MESSAGE: &str = "/api/agent/message";
@@ -18,6 +21,56 @@ pub mod routes {
     pub const AGENT_CANCEL: &str = "/api/agent/cancel";
     /// 会话事件回放。
     pub const SESSIONS_EVENTS: &str = "/api/sessions/{session_id}/events";
+    /// 桌面端：有效配置（readHealth 轮询目标）。
+    pub const CONFIG_EFFECTIVE: &str = "/api/harness/config/effective";
+    /// 桌面端：会话列表。
+    pub const DESKTOP_SESSIONS: &str = "/api/harness/console/sessions";
+    /// 桌面端：会话历史消息。
+    pub const DESKTOP_MESSAGES: &str = "/api/harness/console/sessions/{session_id}/messages";
+    /// 桌面端：按 agentId 取消当前运行。
+    pub const AGENT_CANCEL_BY_ID: &str = "/api/agent/{agent_id}/cancel";
+    /// 桌面端：工作区列表/创建。
+    pub const WORKSPACES: &str = "/api/agent/workspaces";
+    /// 桌面端：工作区重命名/删除。
+    pub const WORKSPACE_ITEM: &str = "/api/agent/workspaces/{name}";
+    /// 桌面端：模型设置列表/保存（保存本版拒绝）。
+    pub const SETTINGS_MODELS: &str = "/api/harness/settings/models";
+    /// 桌面端：切换默认模型（本版拒绝）。
+    pub const SETTINGS_MODELS_ACTIVE: &str = "/api/harness/settings/models/active";
+    /// 桌面端：探测模型（本版拒绝）。
+    pub const SETTINGS_MODELS_DISCOVER: &str = "/api/harness/settings/models/discover";
+    /// 桌面端：删除模型（本版拒绝）。
+    pub const SETTINGS_MODEL_ITEM: &str = "/api/harness/settings/models/{channel_code}";
+    /// 桌面端：运行时可用模型。
+    pub const RUNTIME_MODELS: &str = "/api/harness/runtime/models";
+    /// 桌面端：渠道预设（本版空态）。
+    pub const CHANNELS_PRESETS: &str = "/api/harness/channels/presets";
+    /// 桌面端：待审批列表。
+    pub const APPROVALS_PENDING: &str = "/api/harness/approvals/runtime/pending";
+    /// 桌面端：审批决策（桌面实际调用路径）。
+    pub const APPROVAL_RESOLVE: &str = "/api/harness/approvals/runtime/{approval_id}/resolve";
+    /// 桌面端：批准审批单（设计文档路径）。
+    pub const APPROVAL_APPROVE: &str = "/api/harness/approvals/{approval_id}/approve";
+    /// 桌面端：拒绝审批单（设计文档路径）。
+    pub const APPROVAL_REJECT: &str = "/api/harness/approvals/{approval_id}/reject";
+    /// 桌面端：工具策略读取/替换（需管理 token 或回环）。
+    pub const SETTINGS_POLICIES: &str = "/api/harness/settings/policies";
+    /// 桌面端：待回答问题列表（本版空态，P8 接真实逻辑）。
+    pub const QUESTIONS_PENDING: &str = "/api/harness/questions/runtime/pending";
+    /// 桌面端：激活插件。
+    pub const PLUGIN_ACTIVATE: &str = "/api/harness/plugins/activate";
+    /// 桌面端：启用插件。
+    pub const PLUGIN_ENABLE: &str = "/api/harness/plugins/{plugin_id}/enable";
+    /// 桌面端：停用插件。
+    pub const PLUGIN_DISABLE: &str = "/api/harness/plugins/{plugin_id}/disable";
+    /// 桌面端：卸载插件（本版拒绝）。
+    pub const PLUGIN_UNINSTALL: &str = "/api/harness/plugins/{plugin_id}/uninstall";
+    /// 桌面端：JAR 分析（本版拒绝）。
+    pub const PLUGIN_ANALYZE_JAR: &str = "/api/harness/plugins/analyze-jar";
+    /// 桌面端：Maven 分析（本版拒绝）。
+    pub const PLUGIN_ANALYZE_MAVEN: &str = "/api/harness/plugins/analyze-maven";
+    /// 桌面端兼容面兜底：未实现的 `/api/harness/**` 路径返回降级响应。
+    pub const HARNESS_FALLBACK: &str = "/api/harness/{*path}";
     /// 安装并激活插件。
     pub const PLUGIN_INSTALL: &str = "/api/harness/plugins/install";
     /// 列出插件状态。
@@ -29,8 +82,9 @@ pub mod routes {
 /// SSE 心跳注释行，不计入业务事件。
 pub const SSE_KEEPALIVE: &str = ":keepalive";
 
+pub use auth::{AuthConfig, Tenant};
 pub use error::HttpError;
-pub use router::{AppState, build_router, serve};
+pub use router::{AppState, build_router, serve, serve_with_listener};
 pub use sse::{RunEventStream, channel, sse_response, sse_response_with_budget};
 
 #[cfg(test)]

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.policies.response",
+  "title": "DesktopPoliciesEnvelope",
+  "description": "GET /api/harness/settings/policies 响应：统一信封包裹 ToolPolicy。",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "properties": {
+        "data": { "$ref": "../../policy/tool-policy.schema.json" }
+      }
+    }
+  ]
+}

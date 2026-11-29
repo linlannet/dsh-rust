@@ -2,6 +2,30 @@
 
 > 各版本详情见 `docs/<version>/release-v<version>-development-notes.md`；以下按 crate 与工程项记录变更。
 
+## 版本号：0.2.3（开发中）
+- 更新日期：2026-11-29
+- 状态：P1–P7 已完成；P8–P17 待办
+- 详情：docs/0.2.3/spec.md、docs/0.2.3/design.md、docs/0.2.3/tasks.md
+- 契约版本：1.0.0-draft.1（独立于产品版本）
+
+- **新增**：
+  - **桌面兼容层**：`/api/harness/**` 统一 `{code,info,data}` 信封与 A 编码错误、CORS、`X-DSH-Degraded` 降级；`config/effective`、会话列表/历史消息、桌面 SSE profile（`meta/chunk/step_break/tool_result/approval/question/done/error`）、按 `agentId` 取消、插件页、工作区与模型设置只读面
+  - **Sidecar 托管契约**：CLI `--version/--help/--bind/--api-key/--data-dir`、stdout 单行 ready、SIGTERM 优雅关闭、退出码约定与 `sidecar-smoke`
+  - **审批与权限矩阵**：`ToolPolicy`（`*` 通配、参数条件、默认 `allow`）、`ApprovalTicket` 挂起/恢复、`ApprovalRequired` 事件；`GET /api/harness/approvals/runtime/pending`、`POST .../runtime/{id}/resolve`（桌面路径）与 `.../{id}/approve|reject`（设计路径）、`GET/PUT /api/harness/settings/policies`
+  - **配置**：`DSH_API_KEY`、`DSH_CORS_ORIGINS`、`DSH_COMPAT_STRICT`、`DSH_TOOL_POLICY`、`DSH_APPROVAL_TIMEOUT_S`、`DSH_APPROVAL_ON_TIMEOUT`
+  - **契约**：新增 desktop 信封/DTO、审批 schema 及 fixtures；`v1/openapi.yaml` 同步再生成
+- **更新**：
+  - `RunRegistry` 挂起槽与审批单表支持挂起/恢复与租户过滤；关闭时拒绝在途审批
+  - runner 判定链：PRE Hook 短路 → 策略（allow/deny/approve）→ 工具执行 → POST Hook
+  - `GET /api/harness/plugins` 统一为桌面数组形态（`data: HarnessPlugin[]`）
+- **质量**：
+  - `cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 通过
+  - 契约校验 0 warnings；`generate-openapi.mjs --check` 无差异
+- **破坏性变更**：
+  - `GET /api/harness/plugins` 响应由 0.2.2 的 `{plugins,hostAvailable}` 对象改为桌面数组信封
+  - `AppState` 新增 `auth`/`cors_origins`/`compat_strict`/`workspace_root`/`policy` 等字段
+- **已知限制**：P8–P17 未完成（人工介入、完整鉴权多 key、多租户行级隔离、事件治理、可插拔存储、插件安全、宿主多实例/热重载、插件事件流、契约冻结 1.0.0）；DeepSeek 仍未真实联调。
+
 ## 版本号：0.2.2
 - 更新日期：2026-11-29
 - 详情：docs/0.2.2/release-v0.2.2-development-notes.md

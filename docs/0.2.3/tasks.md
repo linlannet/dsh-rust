@@ -1,0 +1,226 @@
+# DeepSeek Harness Rust v0.2.3 任务清单：桌面接入 + 能力补全
+
+> 依赖：0.2.2 ｜ 覆盖：`spec.md` §2–§8（验收 A1–A23）｜ 状态：P1–P7 已完成，其余待办
+>
+> **范围声明**：本版吸收原 0.2.4 与「后续」的全部已知范围——审批矩阵、人工介入、完整鉴权、多租户、事件治理、可插拔存储、插件安全、宿主多实例/热重载、会话导出审计、插件事件流扩展、契约冻结 1.0.0。不再保留独立的 0.2.4 / 后续版本。
+>
+> **范围边界（强制）**：不改桌面端的**兼容面**（HTTP/SSE/DTO 形态）；Managed sidecar 拉起/终止逻辑、审批/提问 UI 消费端在 `dsh-desktop` 仓库 0.2.3 协同（见 `spec.md` §7，不由本仓库提交）。不新增第三方依赖（CLI 手写 `std::env::args()`，envelope/CORS 手写）；`contracts/v1` 既有 schema/字段不得修改，兼容面与扩展全部以**新增**实现；分层不变 `http → case → domain → types`。
+
+## 阶段总览
+
+| 阶段 | 内容 | 出口 | 状态 |
+| --- | --- | --- | --- |
+| P1 | 契约与 fixtures（桌面兼容面） | `validate.mjs` 0 警告、`generate-openapi --check` 无差异 | 已完成 |
+| P2 | 兼容层骨架（信封/错误码/CORS/健康/鉴权中间件） | 桌面 `readHealth` 通过 | 已完成 |
+| P3 | 会话与消息只读面 + 租户隔离基础 | A2/A5 通过 | 已完成 |
+| P4 | 对话面（SSE profile + 取消） | A3/A4 通过 | 已完成 |
+| P5 | 插件页 + 降级面 + API Key | A6/A7/A8 通过 | 已完成 |
+| **P6** | **Sidecar 托管契约（CLI/ready/SIGTERM/退出码/smoke）** | A10/A11/A12 通过 | **已完成** |
+| P7 | 审批与权限矩阵（策略/审批单/挂起恢复） | A13 通过 | 已完成 |
+| P8 | 人工介入（question 事件/回答端点） | A14 通过 | 待办 |
+| P9 | 完整鉴权（多 key/Bearer/白名单） | A15 通过 | 待办 |
+| P10 | 多租户（tenant 提取/行级隔离） | A16 通过 | 待办 |
+| P11 | 事件归档/清理 + 会话导出/审计 | A17/A18 通过 | 待办 |
+| P12 | 可插拔存储后端 | A19 通过 | 待办 |
+| P13 | 插件安全（签名/沙箱/权限声明） | A20 通过 | 待办 |
+| P14 | 宿主多实例/容器隔离 + 热重载细粒度 | A21 通过 | 待办 |
+| P15 | 插件事件流扩展（session_event + SSE） | A22 通过 | 待办 |
+| P16 | 契约冻结（全量 fixture + `CONTRACT_VERSION`→1.0.0） | A23 通过 | 待办 |
+| P17 | 文档、README、全量回归 + 两仓协同发布 | A9 与门禁全绿 | 待办 |
+
+> **并行提示**：P6 已完成可先行联调；P9（鉴权）/P10（多租户）是横切关注点，建议在 P2 骨架后尽早插入，避免后续端点返工；P11–P15 相对独立可并行；P16 必须等 P1–P15 全绿后收口；P17 最后，且需等 `dsh-desktop` 协同变更合入。
+
+---
+
+## P1 契约增量
+
+> **已完成。** 桌面 SSE 事件由 `compat/sse_profile` 单测覆盖；`http/desktop` fixtures 收录 001-config-effective、002-sessions、003-session-messages、004-plugins。
+
+- [x] `contracts/v1/http/desktop/`：新增 `envelope`、`session-summary`、`conversation-message`、`harness-plugin`、`config-effective` schema；验收：字段与 `dsh-desktop/src/types.ts` 对齐
+- [x] `contracts/v1/http/desktop/agent-stream.request.schema.json`：桌面形态请求体（`agentId`+`message`，可选 `channelCode/cwd/approvalMode/reasoningEffort/images/sandboxRoots`）；验收：与原生并存不冲突
+- [x] `contracts/v1/openapi.yaml`：新增 `config/effective`、`console/sessions`、`console/sessions/{id}/messages`、`plugins`（桌面形态）、`/api/agent/{agentId}/cancel`；验收：`generate-openapi.mjs --check` 无差异
+- [x] `contracts/fixtures/http/desktop/`：`001-config-effective`、`002-sessions`、`003-session-messages`、`004-plugins`；`fixtures/index.json` 同步；验收：`validate.mjs` 通过
+
+## P2 兼容层骨架
+
+> **已完成。** 信封/错误码/CORS/鉴权/降级头与配置项均已落地并有集成测试。
+
+- [x] 新增 `crates/dsh-http/src/compat/mod.rs`：`envelope(data)`/`envelope_error(code,info)`、错误码映射表、`X-DSH-Degraded` 标记；验收：单测覆盖全部错误码
+- [x] 新增 `compat/dto.rs`：桌面 DTO（`SessionSummary`、`ConversationMessage`、`HarnessPlugin`、`ModelSetting`）；验收：序列化字段名与桌面 `types.ts` 一致
+- [x] `router.rs`：挂载 `compat::desktop` 路由与 `/api/harness` 兜底（`DSH_COMPAT_STRICT=1` 关闭）；验收：未知 `/api/harness/x` 返回空态 + 降级头
+- [x] CORS 中间件（手写）：预检 204、回显 origin、允许 `X-API-Key`/`Authorization`/`X-Tenant-Id`；验收：集成测试断言响应头
+- [x] `GET /api/harness/config/effective`：返回 `{version, contractVersion, runtime:"dsh-rust", capabilities:[...]}`；验收：桌面 `readHealth` 返回 true
+- [x] `AppState`/`Config` 新增 `DSH_API_KEY`、`DSH_CORS_ORIGINS`、`DSH_COMPAT_STRICT`，启动日志加 `desktop_compat`、`api_key_set`；验收：非法值报变量名，密钥不落日志
+- [x] `error.rs`：桌面形态 401 分支（`A0401`）；验收：无 key 401、正确 key 200、`/health` 免鉴权
+
+## P3 会话与消息只读面 + 租户隔离基础
+
+> **已完成。** 迁移 `0002-session-tenant` 已落地；`AgentService::list_sessions` 增加 offset。
+
+- [x] `GET /api/harness/console/sessions?limit&offset`：投影 `SessionSummary[]`（标题 40 字、`lastMessage` 80 字、RFC3339 时间）；验收：空库 `[]`，越界参数按默认值
+- [x] `GET /api/harness/console/sessions/{id}/messages`：投影 `ConversationMessage[]`；验收：未知会话 `A0404`，顺序与原生回放一致
+- [x] `agentId ↔ sessionId` 约定（`sessionId = agentId`）；验收：同 agentId 连续两轮落同一会话
+- [x] 引入 `TenantContext`（默认 `default`），Repository 查询开始带 `tenant_id` 条件（为 P10 铺垫）；验收：现有测试全绿
+- [x] 单测 + 集成测试；验收：`cargo test -p dsh-http` 通过
+
+## P4 对话面
+
+> **已完成。** `RunEvent::Started` 仅服务桌面 profile；原生 `sse::encode` 跳过，0.2.2 事件序列不变。
+
+- [x] `POST /api/agent/stream` 分流：`serde_json::Value` 探测 `message`/`content` 后分别反序列化；验收：原生契约测试不变，桌面体可解析
+- [x] 新增 `compat/sse_profile.rs`：`RunEvent → meta/chunk/step_break/tool_result/done/error`，`done` 带 `sessionId/runId/finishReason/usage`；验收：逐事件单测
+- [x] 复用 `SseStream` 预算/keepalive/单终态；验收：超预算仍以 `error(stream_budget_exceeded)` 收尾
+- [x] `POST /api/agent/{agentId}/cancel`：经 `agent_runs`（`agentId→runId`）映射到 `RunRegistry::cancel`；未命中 `A0404`；验收：流式中停止，服务端 run 结束
+- [x] 流结束清理 `agent_runs`（成功/失败/取消三路径）；验收：内存不增长
+- [x] 集成测试：桌面体 → 断言事件序列 `meta → chunk* → step_break → tool_result → done`
+
+## P5 插件页与降级面
+
+> **已完成。** 按 0.2.3 决策：`GET /api/harness/plugins` 统一为桌面数组形态，0.2.2 原生对象形态与相关测试已同步更新（见 `contracts/CHANGELOG.md` Changed）。
+
+- [x] `GET /api/harness/plugins`（桌面形态）：状态映射 `installed→REGISTERED/active→ACTIVE/inactive→DISABLED/failed→FAILED`，宿主不可用 `[]`；验收：与桌面 `HarnessPlugin[]` 对齐（0.2.3 兼容性收口）
+- [x] 插件动作映射：`activate`/`enable`→`activate`、`disable`→`deactivate`、`uninstall`/`analyze-*`→`A0400`+中文提示；验收：状态变更生效
+- [x] `/api/harness/approvals/runtime/pending`、`/api/harness/questions/runtime/pending` → `[]`（P7/P8 实现真实逻辑）；验收：桌面轮询无错误
+- [x] T1：`/api/agent/workspaces` CRUD（白名单内）、`/api/harness/settings/models*` 只读 + 写操作 `A0400` 提示；验收：桌面设置页不白屏
+- [x] T2 兜底覆盖：bots/digital-humans/devices/connectors/channels/collaboration → 空态 + `X-DSH-Degraded`；验收：逐路径集成测试
+
+## P6 Sidecar 托管契约
+
+> 与 P2–P5 可并行；本阶段全部在 `dsh-rust` 仓库内，不依赖兼容面。**本阶段已完成（rust 侧）。**
+
+- [x] **CLI 解析**（`apps/dsh-runtime/src/cli.rs`）：手写 `std::env::args()`，支持 `--version`/`--help`/`--bind`/`--api-key`/`--data-dir`；未知参数中文报错 + exit 2；单测覆盖各分支
+- [x] **`--version`/`--help` 立即退出**：同步 `fn main` 先解析，命中 `exit(0)`，不建运行时；当前输出 `dsh-runtime 0.2.2`，P17 版本 bump 后变 `0.2.3`
+- [x] **参数覆盖**：经 `config::EnvOverrides` + `Config::from_env_with`（**未用 `set_var`**——workspace `unsafe_code="forbid"`）；`--data-dir <d>` 展开为 DB + 插件根
+- [x] **SIGTERM 监听**：Unix `tokio::select!` 同时等 `ctrl_c()` + `signal(terminate())`，Windows 仅 `ctrl_c`
+- [x] **ready 行**：main 自行 `bind` → stdout 单行 JSON → `serve_with_listener`；tracing 强制 stderr 保证 ready 为首行
+- [x] **退出码**：配置/绑定错误 exit 1；未知参数 exit 2；优雅关闭 exit 0
+- [x] **`sidecar-smoke`**（`apps/dsh-runtime/tests/sidecar_smoke.rs`，`#![cfg(unix)]`）：spawn → ready → `/health` 200 → SIGTERM → exit 0
+- [ ] smoke 补充：启用 MockHost 后断言「无孤儿插件进程」；P9 鉴权中间件接入后补 401 断言（A10/A11 完整覆盖）
+
+## P7 审批与权限矩阵
+
+> **已完成。** 详细设计见 `design.md` §五、验收细则见 `spec.md` §6.1（A13）。判定链：静态 Hook 短路 → 策略 → 挂起/恢复。未配置策略时 `default=allow`，0.2.2 行为不变。桌面实际 `resolve` 路径与设计文档 `approve|reject` 路径同时保留。
+
+- [x] `dsh-types`：新增 `policy` 模块——`ToolPolicy{rules,default=allow}`、`PolicyRule{tool,action,arguments?,reason?}`、`PolicyAction`、`TimeoutAction`、`PolicyCondition{path,equals?,prefix?}`、`PolicyDecision`、`ApprovalStatus`、`ApprovalDecision`、`ApprovalTicket{id,session_id,...}`；`ToolPolicy::evaluate` 支持 `*` 通配与参数条件（首个匹配生效）；验收：类型单测覆盖通配/参数条件/默认放行
+- [x] 契约：新增 `v1/http/desktop/approval.schema.json`、`approvals.response.schema.json`、`policies.response.schema.json`、`v1/policy/tool-policy.schema.json`；新增 fixtures `http/desktop/005-approvals`、`006-policies` 并登记 `fixtures/index.json`；`generate-openapi.mjs` 模板补 approvals/policies 路径；验收：`validate.mjs` 0 warning、`generate-openapi --check` 无差异
+- [x] `dsh-case`：新增 `ToolPolicyRuntime{policy:RwLock<ToolPolicy>, approval_timeout, on_timeout}` 与 `AgentService::with_tool_policy`；验收：snapshot/replace 单测
+- [x] `dsh-case`：`RunRegistry` 新增 `suspended`（`run_id → oneshot::Sender<ApprovalDecision>`）与 `approvals` 表，提供 `suspend`/`resolve_approval`/`pending_approvals`/`deny_all_suspended`，`RunRegistration::drop` 清理挂起槽与待决审批单；验收：挂起→批准/拒绝、重复决策、租户过滤、drop 清理单测
+- [x] `dsh-case`：runner 判定链「PRE Hook → 策略 → 执行体 → POST Hook」；`approve` 时生成审批单并 `sink.emit(ApprovalRequired)`，`tokio::select!` 等待审批/取消/超时；批准可用修改后参数，拒绝记 `conflict`，取消记 `cancelled`，超时按 `on_timeout`（默认 deny）；验收：单测覆盖 allow/deny/approve 三分支及批准/拒绝/超时/取消四路径
+- [x] 事件：`RunEvent::ApprovalRequired{approval_id,run_id,tool_name,arguments,policy}`；原生 `sse::encode` 跳过，桌面 `sse_profile` 映射为 `approval`（`approvalId/runId/toolName/arguments/policy`）；验收：`sse_profile` 单测逐字段断言
+- [x] `dsh-http`：`GET /api/harness/approvals/runtime/pending` 返回真实待审批数组（替换空数组）；`POST /api/harness/approvals/runtime/{approvalId}/resolve`（桌面实际路径，verdict `ALLOW_ONCE|ALLOW_SESSION|DENY|CANCEL`）；同时保留 `POST /api/harness/approvals/{id}/approve|reject`（设计路径，approve 可带参数）；验收：集成测试「命中策略 → 挂起 → 批准恢复 / 拒绝终止 / 未知 id A0404 / 重复决策 A0409」
+- [x] 策略管理：`GET/PUT /api/harness/settings/policies`（需 `DSH_PLUGIN_ADMIN_TOKEN` 或回环）；`AppState` 注入 `Arc<ToolPolicyRuntime>`；验收：非法 JSON `A0400`、未启用 `A0503`
+- [x] 配置：`DSH_TOOL_POLICY`（JSON 路径，读取/解析失败启动非零退出）、`DSH_APPROVAL_TIMEOUT_S`（默认 300，0 非法）、`DSH_APPROVAL_ON_TIMEOUT`（`allow|deny`，默认 deny）；启动日志加 `tool_policy_rules`/`approval_timeout_s`；验收：非法策略启动报错
+- [x] 关闭：在途挂起按 deny 处理（`deny_all_suspended`），置于插件退停与 run 排空之前；验收：挂起中的 run 不卡死、能正常收尾
+- [x] 文档收口：更新 `docs/0.2.3/tasks.md` 勾选、`design.md` §五实现备注、`contracts/CHANGELOG.md` Added；验收：门禁全绿（clippy `-D warnings`、全量 `cargo test`、validate、openapi check）
+
+## P8 人工介入（提问）
+
+- [ ] `dsh-types`：新增 `Question` 类型与 `QuestionAsked` 事件；验收：契约 schema + fixtures
+- [ ] `dsh-case`：模型推理中可发起 question，run 阻塞等待（与审批共用挂起槽，区分 `approval`/`question`）；验收：单测
+- [ ] `dsh-http`：`GET /api/harness/questions/runtime/pending`、`POST /api/harness/questions/{id}/answer`、`POST /api/harness/questions/{id}/skip`；验收：集成测试「提问 → 回答 → 继续」
+- [ ] SSE 新增 `question` 事件；超时未答按策略默认值；验收：回放 fixture 通过
+
+## P9 完整鉴权
+
+- [ ] `DSH_API_KEY` 支持逗号分隔多值；内存 key 存储（受限文件可选持久化 `DSH_API_KEYS_FILE`）；key 不落日志、不落普通存储
+- [ ] 管理端点 `GET/POST/DELETE /api/harness/settings/api-keys`（需 `DSH_PLUGIN_ADMIN_TOKEN` 或回环）增删 key；验收：集成测试增删查
+- [ ] 中间件同时校验 `X-API-Key` 与 `Authorization: Bearer`；免鉴权白名单 `GET /health`、`GET /api/harness/config/effective`；错误 key `401 + A0401`；验收：单测 + 集成
+- [ ] 未配置 `DSH_API_KEY` 时不校验（0.2.2 行为不变）；验收：既有 External 测试全绿
+- [ ] 与 `DSH_PLUGIN_ADMIN_TOKEN` 职责分离文档化；验收：`sidecar-smoke` 补 401 断言（A10）
+
+## P10 多租户隔离
+
+- [ ] `tenant_id` 提取：`X-Tenant-Id` 头（External）或 Managed 注入（`DSH_DEFAULT_TENANT`），缺失归 `default`；`TenantContext` 透传至 case 层
+- [ ] Repository trait 方法签名增加 `tenant_id`；`SqliteSessionRepository`/`SqliteEventLog` 所有查询强制带 `tenant_id` 条件（0.2.2 无租户调用传 `default` 保持兼容）；验收：迁移加 `tenant_id` 列（默认 `default`），既有数据不丢
+- [ ] 跨租户访问一律 `A0404`（不泄露存在性）；验收：集成测试断言跨租户会话/事件/插件配置互不可见
+- [ ] sidecar smoke + 桌面联调验证单租户场景不受影响
+
+## P11 事件归档/清理 + 会话导出/审计
+
+- [ ] 配置：`DSH_EVENT_RETENTION_DAYS`、`DSH_EVENT_ARCHIVE_BEFORE_CLEAN`、`DSH_EVENT_ARCHIVE_DIR`；验收：非法值启动报错
+- [ ] 后台任务（tokio interval）：扫描超期已结束 run 的事件 → 归档写 `<archive_dir>/<tenant>/<date>.jsonl` → 删除原行；不归档则直接删；验收：集成测试构造旧事件断言清理后 DB 行数下降、归档文件可读
+- [ ] 归档不影响在途 run；清理失败告警 + 重试不阻断服务；验收
+- [ ] `GET /api/sessions/{id}/export?format=jsonl` 流式导出；`GET /api/audit/sessions` 只读分页（时间/租户过滤）；验收：导出内容与回放一致，审计受鉴权+租户约束
+
+## P12 可插拔存储后端
+
+- [ ] 抽象 `StorageBackend` trait（`open(config) -> (Arc<SessionRepository>, Arc<EventLog>)`），`dsh-runtime` 按 `DSH_STORE` 从注册表选实现；验收：`sqlite`/`memory` 切换功能等价
+- [ ] 同一份集成测试用例跑两种后端（参数化）；验收：`cargo test --workspace` 全绿
+- [ ] 预留扩展点文档（新增后端实现 trait 并注册即可）；验收：`dsh-domain` 不依赖具体后端
+
+## P13 插件安全
+
+- [ ] 清单签名：manifest 可选 `signature`；`DSH_PLUGIN_VERIFY_KEYS`（公钥列表）验签；`DSH_PLUGIN_REQUIRE_SIGNATURE=1` 时无签名/验签失败拒绝加载记 `failed`；验收：集成测试（自制签名/篡改 fixture）
+- [ ] 权限声明：manifest `permissions`（允许的 tool/路径/网络）；宿主调用前校验，越权拒绝并记审计；缺失取最小权限；验收：越权调用被拦截
+- [ ] 文件类工具经 `ReadFileSandbox`，插件调用参数同样过沙箱；验收：路径越界拦截
+- [ ] 安全事件进审计日志；验收：可查
+
+## P14 宿主多实例/容器隔离 + 热重载
+
+- [ ] `PluginHostSupervisor` 升级为实例池：`DSH_PLUGIN_HOST_INSTANCES`（默认 1），按插件路由到实例；验收：多实例下插件调用路由正确
+- [ ] `container_mode`：本版交付 `process`（每实例独立子进程），预留 `container` 接口不实现；验收：配置校验
+- [ ] 单实例崩溃按 0.2.2 退避重启，不影响其它实例在途调用；验收：故障注入测试
+- [ ] `POST /api/harness/plugins/{id}/reload`：停用 → 重载清单 → 激活，不重启宿主、不影响其它插件；重载期间该插件新调用排队或 `Unavailable`（可配），在途等待超时；验收：集成测试
+
+## P15 插件事件流扩展
+
+- [ ] 新增事件类型：`plugin_lifecycle`（installed/activated/deactivated/failed）、`plugin_tool_call`（start/result）；写入 `session_event`；验收：迁移/存储支持
+- [ ] 扩展 SSE：新事件名输出，原生 `sse::encode` 不变；桌面 profile 按需映射或忽略；验收：原生契约测试不变
+- [ ] 契约 schema + fixtures 录入 `contracts/v1`，纳入 `validate.mjs` 与 `contract_replay.rs`；验收：回放通过
+
+## P16 契约冻结 1.0.0
+
+- [ ] P1–P15 全部新增契约（桌面兼容、审批/提问、插件事件扩展）录制全量 fixtures 并通过 `validate.mjs` + `contract_replay.rs`
+- [ ] `CONTRACT_VERSION` 从 `1.0.0-draft.1` 升为 `1.0.0`（`dsh-types` + ready 行 + `/health` + `config/effective` 同步）
+- [ ] 既有 schema/字段不变、原生端点双轨并存的回归断言；验收：0.2.1/0.2.2 契约测试全绿
+- [ ] 升版为收口动作：P1–P15 全绿 + 门禁全绿后方可执行；升版前不发版
+
+## P17 文档与回归
+
+- [ ] `README.md`/`README.en.md`：新增「与 dsh-desktop 联用」章节（启动顺序、`DSH_AGENT_URL`、鉴权、能力边界）、完整配置表、路线图合并 0.2.3
+- [ ] `docs/0.2.3/`：补 `release-notes-v0.2.3.md`（含英文版）与 `release-v0.2.3-development-notes.md`
+- [ ] `AGENTS.md`/`llms.txt`：补充兼容面约定、双契约分流、事件白名单、`/api/harness` 兜底范围、新增能力的分层约束
+- [ ] 版本号 `0.2.2` → `0.2.3`；`/health` 与 `config/effective` 同步（P16 已升 contractVersion）
+- [ ] `CHANGELOG.md` 记录本版全部变更
+- [ ] 与 `dsh-desktop` 协同发布确认（Managed 拉起 + 审批/提问 UI 合入）
+
+---
+
+## 验收与门禁
+
+| # | 项 | 判定 |
+| --- | --- | --- |
+| 1 | `cargo fmt --all --check` | 通过 |
+| 2 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | 通过 |
+| 3 | `cargo test --workspace --all-features` | 全绿，测试数随阶段递增（基线 152，P6 后） |
+| 4 | `node contracts/tools/validate.mjs` | 0 警告 |
+| 5 | `node contracts/tools/generate-openapi.mjs --check` | 无差异 |
+| 6 | 原生契约不回退 | 0.2.1/0.2.2 契约用例全绿 |
+| 7 | 手工 A1–A23（见 `spec.md` §6） | 全部通过并记录证据 |
+| 8 | `sidecar-smoke` 冒烟（Unix） | spawn → ready → 鉴权 401/200 → SIGTERM → exit 0 → 无孤儿进程（P9 补全 401） |
+| 9 | 契约冻结 | P16 完成后 `CONTRACT_VERSION = "1.0.0"` 且回放全绿 |
+| 10 | 分层不变 | `cargo tree -p dsh-domain` 无 tokio/axum/rusqlite |
+
+## 依赖关系
+
+```text
+P1 ─► P2 ─┬─► P3 ─┐
+          ├─► P4 ─┤
+          ├─► P5 ─┤
+          ├─► P9 ─┼─►（横切：鉴权，P2 后尽早插入，影响后续端点）
+          └─► P10─┘（横切：多租户，P3 基础上推进）
+
+P6（已完成，与上述并行）
+
+P7 ─► P8（共享挂起机制）
+
+P11 ──┐
+P12 ──┤
+P13 ──┤（相对独立，可并行）
+P14 ──┤
+P15 ──┘
+
+P1–P15 全绿 ─► P16（契约冻结 1.0.0）─► P17（文档/回归/发布）
+```
+
+P4 依赖 P2 的信封与错误码；P5 的鉴权项与 P2 共享中间件；P9/P10 为横切关注点建议在 P2 后尽早插入；P7/P8 共享挂起/恢复机制；P11–P15 相对独立；P16 必须等 P1–P15 全绿后收口；P17 最后执行。

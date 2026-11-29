@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.plugins.response",
+  "title": "DesktopPluginsEnvelope",
+  "description": "桌面插件页列表响应：统一信封包裹 HarnessPlugin 数组；宿主不可用或鉴权未启用时为 []。",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": { "$ref": "harness-plugin.schema.json" }
+        }
+      }
+    }
+  ]
+}

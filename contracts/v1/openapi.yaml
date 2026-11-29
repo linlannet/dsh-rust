@@ -9,6 +9,8 @@ paths:
   /health:
     get:
       operationId: health
+      description: 健康检查，免鉴权。
+      security: []
       responses:
         '200':
           description: Service health
@@ -41,6 +43,7 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /api/agent/stream:
     post:
       operationId: agentStream
@@ -58,6 +61,7 @@ paths:
               schema:
                 type: string
         '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /api/agent/cancel:
     post:
       operationId: agentCancel
@@ -80,6 +84,7 @@ paths:
                   runId: { $ref: './common/identifiers.schema.json#/$defs/id' }
                   status: { type: string }
         '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /api/sessions/{sessionId}/events:
     get:
       operationId: sessionEvents
@@ -107,6 +112,211 @@ paths:
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/Unavailable' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/harness/console/sessions:
+    get:
+      operationId: harnessConsoleSessions
+      description: 桌面会话列表；统一信封包裹 SessionSummary 数组，空库为 []。
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 200 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Session summaries
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/sessions.response.schema.json' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/harness/console/sessions/{sessionId}/messages:
+    get:
+      operationId: harnessConsoleMessages
+      description: 桌面会话历史消息；统一信封包裹 ConversationMessage 数组，未知会话返回 A0404。
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { $ref: './common/identifiers.schema.json#/$defs/id' }
+      responses:
+        '200':
+          description: Conversation messages
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/messages.response.schema.json' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/agent/{agentId}/cancel:
+    post:
+      operationId: agentCancelByAgentId
+      description: 桌面取消当前 run；经 agentId→runId 映射到 RunRegistry，未命中返回 A0404。
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema: { $ref: './common/identifiers.schema.json#/$defs/id' }
+      responses:
+        '200':
+          description: 取消已受理；data 为当前状态
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/envelope.schema.json' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/agent/workspaces:
+    get:
+      operationId: workspaceList
+      description: 列出工作区根下的一级目录（桌面数组信封）。
+      responses:
+        '200':
+          description: Workspaces
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/workspaces.response.schema.json' }
+    post:
+      operationId: workspaceCreate
+      description: 在根下创建目录；名称必须是单段路径。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: Updated workspaces
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/workspaces.response.schema.json' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+  /api/agent/workspaces/{name}:
+    patch:
+      operationId: workspaceRename
+      description: 重命名工作区；名称必须是单段路径。
+      parameters: [{ name: name, in: path, required: true, schema: { type: string, minLength: 1 } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: Updated workspaces
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/workspaces.response.schema.json' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      operationId: workspaceDelete
+      description: 删除空工作区目录；非空返回 A0409。
+      parameters: [{ name: name, in: path, required: true, schema: { type: string, minLength: 1 } }]
+      responses:
+        '200':
+          description: Updated workspaces
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/workspaces.response.schema.json' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Workspace not empty
+  /api/harness/settings/models:
+    get:
+      operationId: settingsModels
+      description: 只读列出当前生效模型（桌面数组信封）。
+      responses:
+        '200':
+          description: Models
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/models.response.schema.json' }
+    post:
+      operationId: settingsModelsSave
+      description: 本版拒绝运行时修改，返回 A0400。
+      responses:
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+  /api/harness/settings/models/active:
+    post:
+      operationId: settingsModelsActive
+      description: 本版拒绝切换默认模型，返回 A0400。
+      responses:
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+  /api/harness/settings/models/discover:
+    post:
+      operationId: settingsModelsDiscover
+      description: 本版拒绝模型探测，返回 A0400。
+      responses:
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+  /api/harness/settings/models/{channelCode}:
+    delete:
+      operationId: settingsModelDelete
+      description: 本版拒绝删除模型，返回 A0400。
+      parameters: [{ name: channelCode, in: path, required: true, schema: { type: string, minLength: 1 } }]
+      responses:
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+  /api/harness/runtime/models:
+    get:
+      operationId: runtimeModels
+      description: 运行时可用模型（与 settings 同源）。
+      responses:
+        '200':
+          description: Models
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/models.response.schema.json' }
+  /api/harness/channels/presets:
+    get:
+      operationId: channelPresets
+      description: 渠道预设；本版为空数组。
+      responses:
+        '200':
+          description: Empty preset list
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/envelope.schema.json' }
+  /api/harness/approvals/runtime/pending:
+    get:
+      operationId: approvalsPending
+      description: 待审批列表；本版空数组，P7 接真实逻辑。
+      responses:
+        '200':
+          description: Empty pending approvals
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/envelope.schema.json' }
+  /api/harness/questions/runtime/pending:
+    get:
+      operationId: questionsPending
+      description: 待回答问题列表；本版空数组，P8 接真实逻辑。
+      responses:
+        '200':
+          description: Empty pending questions
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/envelope.schema.json' }
+  /api/harness/config/effective:
+    get:
+      operationId: harnessConfigEffective
+      description: 桌面端 readHealth 轮询目标；返回统一信封，仅需 HTTP 200 且 code=00000。未实现的 /api/harness/** 其余路径命中兜底路由，返回降级响应（x-dsh-degraded:1）或严格模式 404。
+      responses:
+        '200':
+          description: 有效配置（信封包裹，data 为 config-effective）
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/envelope.schema.json' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /api/harness/plugins/install:
     post:
       operationId: pluginInstall
@@ -126,17 +336,85 @@ paths:
                 $ref: './http/plugin-status.response.schema.json'
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '503': { $ref: '#/components/responses/Unavailable' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /api/harness/plugins:
     get:
       operationId: pluginList
-      description: 列出插件状态；宿主不可用时返回 hostAvailable=false 与空列表。
+      description: 列出插件（0.2.3 起为桌面数组形态；0.2.2 的 {plugins, hostAvailable} 对象已废弃）。宿主不可用返回空数组。
       responses:
         '200':
-          description: Plugin states and host availability
+          description: Desktop plugin list
           content:
             application/json:
-              schema:
-                $ref: './http/plugins-list.response.schema.json'
+              schema: { $ref: './http/desktop/plugins.response.schema.json' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/harness/plugins/activate:
+    post:
+      operationId: pluginActivate
+      description: 安装后激活插件（桌面 activate 映射到宿主 activate）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pluginId]
+              properties:
+                pluginId: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: Activated plugin
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/envelope.schema.json' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/harness/plugins/{pluginId}/enable:
+    post:
+      operationId: pluginEnable
+      description: 启用插件（等价 activate）。
+      parameters: [{ name: pluginId, in: path, required: true, schema: { type: string, minLength: 1 } }]
+      responses:
+        '200':
+          description: Enabled plugin
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/envelope.schema.json' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/harness/plugins/{pluginId}/disable:
+    post:
+      operationId: pluginDisable
+      description: 停用插件（等价 deactivate）。
+      parameters: [{ name: pluginId, in: path, required: true, schema: { type: string, minLength: 1 } }]
+      responses:
+        '200':
+          description: Disabled plugin
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/envelope.schema.json' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/harness/plugins/{pluginId}/uninstall:
+    post:
+      operationId: pluginUninstall
+      description: 卸载插件；本版明确返回 A0400。
+      parameters: [{ name: pluginId, in: path, required: true, schema: { type: string, minLength: 1 } }]
+      responses:
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+  /api/harness/plugins/analyze-jar:
+    post:
+      operationId: pluginAnalyzeJar
+      description: 上传 JAR 分析；本版明确返回 A0400。
+      responses:
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+  /api/harness/plugins/analyze-maven:
+    post:
+      operationId: pluginAnalyzeMaven
+      description: Maven 坐标分析；本版明确返回 A0400。
+      responses:
+        '400': { $ref: '#/components/responses/InvalidRequest' }
   /api/harness/plugins/{pluginId}/deactivate:
     post:
       operationId: pluginDeactivate
@@ -155,6 +433,133 @@ paths:
                 $ref: './http/plugin-status.response.schema.json'
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/Unavailable' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/harness/approvals/runtime/pending:
+    get:
+      operationId: approvalsPending
+      description: 待审批列表；统一信封包裹 RuntimeApproval 数组（无待审批为 []）。
+      responses:
+        '200':
+          description: Pending approvals
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/approvals.response.schema.json' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/harness/approvals/runtime/{approvalId}/resolve:
+    post:
+      operationId: approvalResolve
+      description: 桌面端审批决策（ALLOW_ONCE/ALLOW_SESSION/DENY/CANCEL），CANCEL 同时取消运行。
+      parameters:
+        - name: approvalId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [verdict]
+              properties:
+                verdict: { type: string, enum: [ALLOW_ONCE, ALLOW_SESSION, DENY, CANCEL] }
+                arguments: {}
+                reason: { type: string }
+      responses:
+        '200':
+          description: Approval resolved
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/envelope.schema.json' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/harness/approvals/{approvalId}/approve:
+    post:
+      operationId: approvalApprove
+      description: 设计文档路径的批准端点，可携带修改后的参数。
+      parameters:
+        - name: approvalId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                arguments: {}
+      responses:
+        '200':
+          description: Approval approved
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/envelope.schema.json' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/harness/approvals/{approvalId}/reject:
+    post:
+      operationId: approvalReject
+      description: 设计文档路径的拒绝端点。
+      parameters:
+        - name: approvalId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string }
+      responses:
+        '200':
+          description: Approval rejected
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/envelope.schema.json' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/harness/settings/policies:
+    get:
+      operationId: getToolPolicy
+      description: 读取当前工具策略（未启用时返回 default allow 空策略）。
+      responses:
+        '200':
+          description: Current tool policy
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/policies.response.schema.json' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    put:
+      operationId: putToolPolicy
+      description: 替换运行期工具策略；需管理 token 或回环访问。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: './policy/tool-policy.schema.json' }
+      responses:
+        '200':
+          description: Tool policy replaced
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/policies.response.schema.json' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+security:
+  - ApiKeyAuth: []
+  - BearerAuth: []
 components:
   responses:
     InvalidRequest:
@@ -172,3 +577,14 @@ components:
     Unavailable:
       description: Dependency unavailable
       content: { application/json: { schema: { $ref: './common/error.schema.json' } } }
+    Unauthorized:
+      description: 缺失或无效的 API Key；鉴权启用时除 /health 外所有端点均需凭证
+      content: { application/json: { schema: { $ref: './common/error.schema.json' } } }
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+    BearerAuth:
+      type: http
+      scheme: bearer

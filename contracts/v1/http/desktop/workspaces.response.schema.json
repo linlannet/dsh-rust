@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.workspaces.response",
+  "title": "DesktopWorkspacesEnvelope",
+  "description": "GET/POST/PATCH/DELETE /api/agent/workspaces 响应：统一信封包裹 WorkspaceEntry 数组。",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": { "$ref": "workspace-entry.schema.json" }
+        }
+      }
+    }
+  ]
+}

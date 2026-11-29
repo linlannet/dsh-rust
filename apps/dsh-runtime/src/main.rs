@@ -1,14 +1,17 @@
 //! dsh-runtime：HTTP + ReAct 最小闭环入口。
 
+mod cli;
 mod config;
 
+use std::io::Write;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use config::{Config, ModelChoice, StoreKind};
-use dsh_case::{AgentService, RunRegistry, RunnerConfig, ToolRegistry};
+use dsh_case::{AgentService, RunRegistry, RunnerConfig, ToolPolicyRuntime, ToolRegistry};
 use dsh_domain::{EventLog, ModelPort, SessionRepository, Tool};
-use dsh_http::AppState;
+use dsh_http::{AppState, AuthConfig};
 use dsh_infra::{
     ClockTool, FakeModel, FakeScript, InMemorySessionEventLog, InMemorySessionRepository,
     ReadFileSandbox, ReadFileTool, SqliteEventLog, SqliteSessionRepository, SqliteStore,
@@ -22,26 +25,71 @@ use dsh_types::CONTRACT_VERSION;
 /// 关闭时等待宿主退出的宽限期。
 const PLUGIN_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// 同步入口：先解析 CLI（`--version`/`--help` 立即退出、不建运行时），
+/// 再用 `--bind`/`--api-key`/`--data-dir` 覆盖环境变量，最后启动异步运行时。
+fn main() {
+    let action = match cli::parse(std::env::args()) {
+        Ok(action) => action,
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+    };
+    let overrides = match action {
+        cli::CliAction::PrintVersion => {
+            println!("{}", cli::version_line());
+            std::process::exit(0);
+        }
+        cli::CliAction::PrintHelp => {
+            println!("{}", cli::help_text());
+            std::process::exit(0);
+        }
+        cli::CliAction::Run(overrides) => overrides,
+    };
+
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("创建运行时失败：{error}");
+            std::process::exit(1);
+        }
+    };
+    // 运行时错误统一以非零码退出，并把中文原因打到 stderr（sidecar 契约 A12）。
+    let exit_code = match runtime.block_on(run(overrides)) {
+        Ok(()) => 0,
+        Err(message) => {
+            eprintln!("{message}");
+            1
+        }
+    };
+    std::process::exit(exit_code);
+}
+
+/// 异步启动主体，返回 `Err(中文原因)` 时由 [`main`] 以退出码 1 退出。
+async fn run(overrides: cli::Overrides) -> Result<(), String> {
     tracing_subscriber::fmt()
+        // 日志强制走 stderr：stdout 预留给 sidecar 的就绪信号行（契约要求其为首行）。
+        .with_writer(std::io::stderr)
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .init();
 
-    let config = Config::from_env().map_err(|error| format!("invalid configuration: {error}"))?;
+    let config = Config::from_env_with(overrides.to_config())
+        .map_err(|error| format!("配置无效：{error}"))?;
 
     let model: Arc<dyn ModelPort> = match config.model {
         ModelChoice::Fake => Arc::new(FakeModel::new(FakeScript::parse(&config.fake_script))),
-        ModelChoice::DeepSeek => build_deepseek(&config)?,
+        ModelChoice::DeepSeek => {
+            build_deepseek(&config).map_err(|error| format!("初始化模型失败：{error}"))?
+        }
     };
 
-    let sandbox = Arc::new(ReadFileSandbox::new(
-        config.workspace_root.clone(),
-        config.read_file_max_bytes,
-    )?);
+    let sandbox = Arc::new(
+        ReadFileSandbox::new(config.workspace_root.clone(), config.read_file_max_bytes)
+            .map_err(|error| format!("初始化沙箱失败：{error}"))?,
+    );
     let registry = ToolRegistry::default();
     registry.register(Arc::new(dsh_infra::EchoTool) as Arc<dyn Tool>);
     registry.register(Arc::new(ClockTool) as Arc<dyn Tool>);
@@ -53,10 +101,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             StoreKind::Sqlite => {
                 // 打开即建目录并执行迁移，失败直接以非零码退出
                 let store = Arc::new(SqliteStore::open(&config.db_path).map_err(|error| {
-                    format!(
-                        "failed to open database {}: {error}",
-                        config.db_path.display()
-                    )
+                    format!("打开数据库 {} 失败：{error}", config.db_path.display())
                 })?);
                 (
                     Arc::new(SqliteSessionRepository::new(Arc::clone(&store))),
@@ -73,6 +118,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let plugins = start_plugin_host(&config, Arc::clone(&tools)).await;
 
     let runs = Arc::new(RunRegistry::default());
+    let policy = Arc::new(ToolPolicyRuntime::new(
+        config.tool_policy.clone().unwrap_or_default(),
+        config.approval_timeout,
+        config.approval_on_timeout,
+    ));
     let mut agent = AgentService::new(
         model,
         tools.clone(),
@@ -84,7 +134,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             tool_timeout: config.tool_timeout,
             model_timeout: config.model_timeout,
         },
-    );
+    )
+    .with_tool_policy(Arc::clone(&policy));
     if let Some((host, _)) = &plugins {
         agent = agent
             .with_prompt_source(host.prompts())
@@ -96,8 +147,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let service = Arc::new(agent);
 
-    let mut state =
-        AppState::new(Arc::clone(&service)).with_stream_budget(config.stream_budget_bytes);
+    let auth = AuthConfig::from_config(config.api_key.as_deref(), config.api_keys.as_deref());
+    let auth_enabled = auth.enabled();
+    let mut state = AppState::new(Arc::clone(&service))
+        .with_stream_budget(config.stream_budget_bytes)
+        .with_auth(auth)
+        .with_cors_origins(config.cors_origins.clone())
+        .with_compat_strict(config.compat_strict)
+        .with_workspace_root(config.workspace_root.clone())
+        .with_tool_policy(Arc::clone(&policy));
     if let Some((host, _)) = &plugins {
         state = state.with_plugins(Arc::clone(host), config.plugin_admin_token.clone());
     }
@@ -116,10 +174,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         plugin_host = config.plugin_host_label(),
         plugin_root = %config.plugin_root.display(),
         plugins = plugin_count,
+        api_key_set = auth_enabled,
+        desktop_compat = true,
+        compat_strict = config.compat_strict,
+        tool_policy_rules = policy.snapshot().rules.len(),
+        approval_timeout_s = config.approval_timeout.as_secs(),
         contract = CONTRACT_VERSION,
         version = env!("CARGO_PKG_VERSION"),
         "dsh-runtime starting"
     );
+
+    // 先绑定监听端口，再向 stdout 输出单行就绪信号：保证桌面读到 ready 时端口已可连接。
+    let listener = tokio::net::TcpListener::bind(&config.bind_addr)
+        .await
+        .map_err(|error| format!("监听 {} 失败：{error}", config.bind_addr))?;
+    let local_addr = listener
+        .local_addr()
+        .map_err(|error| format!("获取监听地址失败：{error}"))?;
+    emit_ready(local_addr)?;
 
     let shutdown_service = Arc::clone(&service);
     let shutdown_host = plugins.as_ref().map(|(host, _)| Arc::clone(host));
@@ -127,8 +199,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .as_ref()
         .map(|(_, supervisor)| Arc::clone(supervisor));
     let shutdown = async move {
-        let _ = tokio::signal::ctrl_c().await;
-        tracing::info!("shutdown signal received");
+        shutdown_signal().await;
         // 先停监督器，避免关闭过程中被重新拉起。
         if let Some(supervisor) = shutdown_supervisor {
             supervisor.shutdown().await;
@@ -138,6 +209,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Err(error) = host.shutdown_gracefully(PLUGIN_SHUTDOWN_GRACE).await {
                 tracing::warn!("plugin host shutdown failed: {error}");
             }
+        }
+        // 在途挂起按 deny 处理，避免关闭时 run 卡死。
+        let denied = shutdown_service
+            .runs()
+            .deny_all_suspended("service shutting down");
+        if denied > 0 {
+            tracing::info!(denied, "denied suspended approvals on shutdown");
         }
         // 有限等待在途 run 结束，保证会话投影与事件在退出前写完
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -151,9 +229,51 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             tracing::warn!(pending, "shutdown drain timed out");
         }
     };
-    dsh_http::serve(&config.bind_addr, state, shutdown)
+    dsh_http::serve_with_listener(listener, state, shutdown)
         .await
-        .map_err(|error| format!("failed to serve: {error}").into())
+        .map_err(|error| format!("服务运行失败：{error}"))?;
+    Ok(())
+}
+
+/// 向 stdout 输出单行就绪信号（sidecar 契约）。
+///
+/// tracing 日志默认走 stderr，因此 stdout 上的第一行业务输出即为本行，
+/// 桌面可在 Managed 模式下用管道读取并据此跳过 HTTP 轮询。
+fn emit_ready(addr: SocketAddr) -> Result<(), String> {
+    let payload = serde_json::json!({
+        "event": "ready",
+        "host": addr.ip().to_string(),
+        "port": addr.port(),
+        "pid": std::process::id(),
+        "version": env!("CARGO_PKG_VERSION"),
+        "contract": CONTRACT_VERSION,
+    });
+    let mut stdout = std::io::stdout();
+    writeln!(stdout, "{payload}").map_err(|error| format!("输出就绪信号失败：{error}"))?;
+    stdout
+        .flush()
+        .map_err(|error| format!("刷新就绪信号失败：{error}"))?;
+    Ok(())
+}
+
+/// 等待关闭信号：Unix 下同时监听 SIGINT 与 SIGTERM（桌面先 SIGTERM 优雅退出）；
+/// 非 Unix 仅监听 Ctrl-C（控制台关闭已涵盖在内）。
+#[cfg(unix)]
+async fn shutdown_signal() {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut term = signal(SignalKind::terminate()).expect("注册 SIGTERM 处理器失败");
+    let ctrl_c = Box::pin(tokio::signal::ctrl_c());
+    let term_recv = Box::pin(term.recv());
+    tokio::select! {
+        _ = term_recv => tracing::info!("收到关闭信号（SIGTERM）"),
+        _ = ctrl_c => tracing::info!("收到关闭信号（SIGINT）"),
+    }
+}
+
+#[cfg(not(unix))]
+async fn shutdown_signal() {
+    let _ = tokio::signal::ctrl_c().await;
+    tracing::info!("收到关闭信号");
 }
 
 /// 启动插件宿主与监督器；未配置命令返回 `None`，启动失败告警后同样返回 `None`。

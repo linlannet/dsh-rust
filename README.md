@@ -269,6 +269,7 @@ CI 见 `.github/workflows/ci.yml`，与上表命令一致。
 - `docs/0.2.2/tasks.md`：编码任务与完成状态
 - `docs/0.2.2/release-notes-v0.2.2.md`（英文版 `release-notes-v0.2.2.en.md`）：面向使用者的发布说明（新特性、行为变化、升级指南）
 - `docs/0.2.2/release-v0.2.2-development-notes.md`：验证结论与已知限制
+- `docs/0.2.3/spec.md` / `design.md` / `tasks.md`：桌面接入（dsh-desktop 直连）需求、兼容面设计与任务
 - `contracts/README.md`：契约目录与录制流程
 - `AGENTS.md` / `llms.txt`：AI 编码助手入口
 
@@ -282,5 +283,5 @@ CI 见 `.github/workflows/ci.yml`，与上表命令一致。
 | 0.2.0 | 可运行 HTTP + ReAct 最小闭环 | Axum/Tokio、SSE、工具、Fake/DeepSeek、契约回放 |
 | 0.2.1 | 持久化与回放 | 会话/事件落 SQLite、重启续跑、事件回放端点、SSE 输出预算 |
 | 0.2.2 | 插件宿主 | stdio JSON-RPC 宿主、生命周期、工具/提示词/Hook、管理端点、退避重启（已交付） |
-| 0.2.3 | 审批与权限矩阵 | 工具策略、审批事件与运行期挂起 |
-| 后续 | 对齐参考源能力面 | 按参考源与 dsh-java 的升级项逐版对齐 |
+| 0.2.3 | 桌面接入 + 能力补全（综合交付） | 桌面兼容面（`/api/harness` 信封、桌面 SSE profile）+ Managed sidecar 托管契约；并吸收原 0.2.4/后续的全部已知范围：审批与权限矩阵、人工介入、完整鉴权与多租户、事件归档/清理与会话导出审计、可插拔存储后端、插件安全（签名/沙箱/权限声明）、宿主多实例/热重载、插件事件流扩展，契约冻结 `1.0.0`；桌面侧拉起与审批/提问 UI 在 `dsh-desktop` 仓库协同（详见 `docs/0.2.3/`） |
+| 后续 | 未枚举的新能力面 | 本版已纳入所有当前已知项；仅留真正新增的能力面（参考源/dsh-java 后续具体化的项）按需逐版对齐 |

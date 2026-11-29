@@ -6,6 +6,11 @@
 
 ### Added
 
+- 新增 `v1/http/desktop/approval.schema.json`、`approvals.response.schema.json`、`policies.response.schema.json`：审批列表项（`approvalId/sessionId/toolName/displayCommand?/arguments?/createdAt?`）与策略信封。
+- 新增 `v1/policy/tool-policy.schema.json`：工具策略（`rules[{tool,action,arguments?,reason?}]` + `default`），`tool` 支持 `*` 通配，规则首个匹配生效。
+- 新增桌面审批端点：`GET /api/harness/approvals/runtime/pending`、`POST /api/harness/approvals/runtime/{approvalId}/resolve`（桌面实际路径）、`POST /api/harness/approvals/{id}/approve|reject`（设计文档路径）、`GET/PUT /api/harness/settings/policies`；`v1/openapi.yaml` 同步再生成。
+- 新增 2 组 fixtures：待审批列表（`http/desktop/005-approvals`）、工具策略（`http/desktop/006-policies`）。
+- 新增内部事件 `RunEvent::ApprovalRequired`：仅桌面 SSE profile 输出为 `approval`，原生 `sse::encode` 跳过，线上事件序列不变。
 - 新增 `v1/common/error.schema.json#/$defs/errorCode`：登记稳定错误码集合（含 `storage_unavailable`、`stream_budget_exceeded`），只允许追加。
 - 新增 `v1/http/plugin-status.response.schema.json`：`POST /api/harness/plugins/install` 与 `POST /api/harness/plugins/{pluginId}/deactivate` 的响应体（`pluginId`/`state`/`version`/`tools`）。
 - 新增 `v1/http/plugins-list.response.schema.json`：`GET /api/harness/plugins` 响应体（`plugins` + `hostAvailable`）。
@@ -21,9 +26,16 @@
 - 初始化 `v1` 骨架：common、http、sse、plugin-host、plugin-manifest、persistence、config、external。
 - 初始化 `fixtures` 样例与 `tools` 校验脚本。
 
+### Changed
+
+- **破坏性（rust 原生面）**：`GET /api/harness/plugins` 由 0.2.2 的 `{plugins, hostAvailable}` 对象改为桌面数组信封（`data: HarnessPlugin[]`），与桌面端 `listPlugins(): HarnessPlugin[]` 及 Java 侧一致；`plugins-list.response.schema.json` 保留为历史记录但不再被路由引用，`v1/openapi.yaml` 已切换到桌面 schema，相关集成测试同步更新。
+- 新增桌面 schema：`session-summary`、`conversation-message`、`harness-plugin`、`workspace-entry`、`model-setting`、`agent-stream.request` 及对应响应封装；新增 `http/desktop/{001-config-effective,002-sessions,003-session-messages,004-plugins}` fixtures。
+- 路由表新增桌面兼容端点：`/api/harness/console/sessions`、`.../{id}/messages`、`/api/agent/{agentId}/cancel`、`/api/agent/workspaces`（CRUD）、`/api/harness/settings/models`、`/api/harness/runtime/models`、`/api/harness/channels/presets`、审批/问题 pending 空态、插件 activate/enable/disable/uninstall/analyze-*。
+
 ### Compatibility
 
-- 纯增量：既有请求/响应字段、SSE 事件名与终态语义均未变更；新增端点不替换任何现有端点。
+- 除 `GET /api/harness/plugins` 的收口变更外，其余为纯增量：既有请求/响应字段、SSE 事件名与终态语义均未变更；新增端点不替换任何现有端点。
+- 原生 SSE 新增内部 `RunEvent::Started`，仅用于桌面 profile 的 `meta` 与 `agentId→runId` 登记；原生 `sse::encode` 跳过该事件，线上事件序列不变。
 - 契约版本保持 `1.0.0-draft.1`，字段仍以 Java 基线录制结果为准。
 
 ## [1.0.0-draft.1] - 2026-11-27

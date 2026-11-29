@@ -242,6 +242,7 @@ Change flow: schema → fixture → `dsh-types` → `contracts/CHANGELOG.md`.
 - `docs/0.2.2/tasks.md`: coding tasks and status
 - `docs/0.2.2/release-notes-v0.2.2.md` / `release-notes-v0.2.2.en.md`: user-facing release notes (features, behavior changes, upgrade guide)
 - `docs/0.2.2/release-v0.2.2-development-notes.md`: verification and limitations
+- `docs/0.2.3/spec.md` / `design.md` / `tasks.md`: desktop integration (dsh-desktop direct connect) requirements, compatibility design and tasks
 - `contracts/README.md`: contract layout and recording flow
 - `AGENTS.md` / `llms.txt`: AI entries
 
@@ -255,5 +256,5 @@ Change flow: schema → fixture → `dsh-types` → `contracts/CHANGELOG.md`.
 | 0.2.0 | Runnable HTTP + minimal ReAct loop | Axum/Tokio, SSE, tools, Fake/DeepSeek, contract replay |
 | 0.2.1 | Persistence and replay | Session/event storage on SQLite, restart continuation, event replay endpoint, SSE output budget |
 | 0.2.2 | Plugin host | stdio JSON-RPC host, lifecycle, tools/prompts/hooks, admin endpoints, backoff restart (delivered) |
-| 0.2.3 | Approval and permission matrix | Tool policy, approval events, run suspension |
-| Later | Align with upstream capabilities | Follow upstream and dsh-java upgrade items release by release |
+| 0.2.3 | Desktop integration + capability completion (consolidated release) | Desktop compatibility surface (`/api/harness` envelope, desktop SSE profile) + Managed sidecar hosting contract; also absorbs everything previously deferred to 0.2.4 / "later": approval & permission matrix, human-in-the-loop, full auth and multi-tenancy, event archival/cleanup and session export/audit, pluggable storage backend, plugin security (signing/sandbox/permission declarations), multi-instance host / hot reload, plugin event-stream extension, with the contract frozen at `1.0.0`; desktop-side launch and approval/question UI are coordinated in the `dsh-desktop` repo (see `docs/0.2.3/`) |
+| Later | Unspecified new capability surfaces | All currently-known items are included in 0.2.3; only genuinely new surfaces (items from upstream/dsh-java that become concrete later) are aligned release by release |

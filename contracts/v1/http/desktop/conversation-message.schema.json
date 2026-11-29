@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.conversation-message",
+  "title": "DesktopConversationMessage",
+  "description": "GET /api/harness/console/sessions/{id}/messages 列表项，字段对齐 dsh-desktop/src/types.ts 的 ConversationMessage。",
+  "type": "object",
+  "required": ["role", "content"],
+  "properties": {
+    "role": { "type": "string", "enum": ["system", "user", "assistant", "tool"] },
+    "content": { "type": "string" },
+    "reasoning": { "type": "string" },
+    "toolName": { "type": "string" },
+    "callId": { "type": "string" },
+    "arguments": { "type": "object", "additionalProperties": true },
+    "result": { "type": "string" },
+    "status": { "type": "string" },
+    "durationMs": { "type": "integer", "minimum": 0 },
+    "createdAt": { "type": "string", "format": "date-time" }
+  },
+  "additionalProperties": false
+}

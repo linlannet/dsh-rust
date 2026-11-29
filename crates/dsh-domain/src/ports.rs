@@ -1,4 +1,4 @@
-use dsh_types::{Error, SessionEvent, SessionId};
+use dsh_types::{Error, SessionEvent, SessionId, TenantId};
 
 use crate::Session;
 
@@ -12,6 +12,10 @@ pub trait SessionRepository: Send + Sync {
 
     /// 保存会话，已存在则覆盖。
     fn save(&self, session: &Session) -> Result<(), Error>;
+
+    /// 列出会话：`tenant` 为 `None` 时不做租户过滤，否则只返回归属该租户的会话；
+    /// 按 `updated_at` 倒序，至多 `limit` 条。
+    fn list(&self, tenant: Option<&TenantId>, limit: usize) -> Result<Vec<Session>, Error>;
 }
 
 /// 会话事件日志端口（只追加）。

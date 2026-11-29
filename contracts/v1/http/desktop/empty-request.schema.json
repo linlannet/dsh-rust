@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.empty-request",
+  "title": "EmptyRequest",
+  "description": "无请求体的 GET 端点占位 schema，供 fixture 元信息引用。",
+  "type": "object",
+  "additionalProperties": false
+}

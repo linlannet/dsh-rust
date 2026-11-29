@@ -3,6 +3,8 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use dsh_types::{TimeoutAction, ToolPolicy};
+
 /// 模型选择。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelChoice {
@@ -64,11 +66,49 @@ pub struct Config {
     pub plugin_host_start_timeout: Duration,
     /// 插件管理端点 token；`None` 时仅允许回环访问。
     pub plugin_admin_token: Option<String>,
+    /// 本机 API 密钥；`Some` 时启用 `X-API-Key`/`Bearer` 鉴权（桌面 sidecar 注入）。
+    pub api_key: Option<String>,
+    /// 多 API Key（逗号分隔 `key[:tenant]`）；与 `api_key` 合并启用多租户鉴权。
+    pub api_keys: Option<String>,
+    /// CORS 允许的 Origin 白名单；为空表示回显任意 Origin（本机桌面场景）。
+    pub cors_origins: Vec<String>,
+    /// 兼容面严格模式：未实现端点返回 404 而非降级响应。
+    pub compat_strict: bool,
+    /// 工具策略；`None` 表示未配置（默认放行）。
+    pub tool_policy: Option<ToolPolicy>,
+    /// 审批等待超时。
+    pub approval_timeout: Duration,
+    /// 审批超时动作。
+    pub approval_on_timeout: TimeoutAction,
+}
+
+/// 命令行覆盖项，优先级高于同名环境变量。
+///
+/// 由 sidecar 的 `--bind`/`--api-key`/`--data-dir` 解析而来，避免在多线程前
+/// 调用 `std::env::set_var`（edition 2024 下为 unsafe）。
+#[derive(Debug, Default, Clone)]
+pub struct EnvOverrides {
+    /// 覆盖 `DSH_BIND_ADDR`。
+    pub bind_addr: Option<String>,
+    /// 覆盖 `DSH_API_KEY`。
+    pub api_key: Option<String>,
+    /// 覆盖 `DSH_DB_PATH`。
+    pub db_path: Option<PathBuf>,
+    /// 覆盖 `DSH_PLUGIN_ROOT`。
+    pub plugin_root: Option<PathBuf>,
 }
 
 impl Config {
-    /// 从环境变量读取配置。
+    /// 从环境变量读取配置（无覆盖项，等价 `from_env_with(EnvOverrides::default())`）。
+    ///
+    /// 主入口使用 `from_env_with`；本函数保留作为无覆盖项的便捷入口与测试锚点。
+    #[allow(dead_code)]
     pub fn from_env() -> Result<Self, String> {
+        Self::from_env_with(EnvOverrides::default())
+    }
+
+    /// 从环境变量读取配置，`overrides` 中为 `Some` 的字段优先于环境变量。
+    pub fn from_env_with(overrides: EnvOverrides) -> Result<Self, String> {
         let model = match env_or("DSH_MODEL", "fake").as_str() {
             "fake" => ModelChoice::Fake,
             "deepseek" => ModelChoice::DeepSeek,
@@ -95,7 +135,10 @@ impl Config {
                 ));
             }
         };
-        let db_path = PathBuf::from(env_or("DSH_DB_PATH", "./data/dsh-rust.db"));
+        let db_path = overrides
+            .db_path
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(env_or("DSH_DB_PATH", "./data/dsh-rust.db")));
         if db_path.as_os_str().is_empty() {
             return Err("DSH_DB_PATH must not be empty".to_owned());
         }
@@ -114,12 +157,42 @@ impl Config {
         if plugin_host_start_timeout_ms == 0 {
             return Err("DSH_PLUGIN_HOST_START_TIMEOUT_MS must be greater than zero".to_owned());
         }
-        let plugin_root = PathBuf::from(env_or("DSH_PLUGIN_ROOT", "./plugins"));
+        let plugin_root = overrides
+            .plugin_root
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(env_or("DSH_PLUGIN_ROOT", "./plugins")));
         if plugin_root.as_os_str().is_empty() {
             return Err("DSH_PLUGIN_ROOT must not be empty".to_owned());
         }
+        let bind_addr = overrides
+            .bind_addr
+            .clone()
+            .unwrap_or_else(|| env_or("DSH_BIND_ADDR", "127.0.0.1:8090"));
+        let api_key = overrides
+            .api_key
+            .clone()
+            .or_else(|| optional_env("DSH_API_KEY"));
+        let api_keys = optional_env("DSH_API_KEYS");
+        let cors_origins: Vec<String> = env_or("DSH_CORS_ORIGINS", "")
+            .split(',')
+            .map(str::trim)
+            .filter(|origin| !origin.is_empty())
+            .map(str::to_string)
+            .collect();
+        let compat_strict = parse_bool("DSH_COMPAT_STRICT");
+        let tool_policy = load_tool_policy()?;
+        let approval_timeout_s = parse_u64("DSH_APPROVAL_TIMEOUT_S", 300)?;
+        if approval_timeout_s == 0 {
+            return Err("DSH_APPROVAL_TIMEOUT_S must be greater than zero".to_owned());
+        }
+        let approval_on_timeout = match optional_env("DSH_APPROVAL_ON_TIMEOUT") {
+            None => TimeoutAction::Deny,
+            Some(value) => TimeoutAction::parse(&value).ok_or_else(|| {
+                format!("unsupported DSH_APPROVAL_ON_TIMEOUT: {value} (expected allow or deny)")
+            })?,
+        };
         Ok(Self {
-            bind_addr: env_or("DSH_BIND_ADDR", "127.0.0.1:8090"),
+            bind_addr,
             model,
             fake_script: env_or("DSH_FAKE_SCRIPT", "echo"),
             max_steps,
@@ -143,6 +216,13 @@ impl Config {
             plugin_tool_timeout: Duration::from_millis(plugin_tool_timeout_ms),
             plugin_host_start_timeout: Duration::from_millis(plugin_host_start_timeout_ms),
             plugin_admin_token: optional_env("DSH_PLUGIN_ADMIN_TOKEN"),
+            api_key,
+            api_keys,
+            cors_origins,
+            compat_strict,
+            tool_policy,
+            approval_timeout: Duration::from_secs(approval_timeout_s),
+            approval_on_timeout,
         })
     }
 
@@ -189,12 +269,32 @@ fn env_or(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_owned())
 }
 
+/// 读取并解析 `DSH_TOOL_POLICY` 指向的策略 JSON；未配置返回 `None`。
+fn load_tool_policy() -> Result<Option<ToolPolicy>, String> {
+    let Some(path) = optional_env("DSH_TOOL_POLICY") else {
+        return Ok(None);
+    };
+    let text = std::fs::read_to_string(&path)
+        .map_err(|error| format!("DSH_TOOL_POLICY 读取失败（{path}）：{error}"))?;
+    let policy = serde_json::from_str::<ToolPolicy>(&text)
+        .map_err(|error| format!("DSH_TOOL_POLICY 解析失败（{path}）：{error}"))?;
+    Ok(Some(policy))
+}
+
 /// 读取可选变量；缺失或仅空白视为未配置。
 fn optional_env(key: &str) -> Option<String> {
     std::env::var(key)
         .ok()
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
+}
+
+/// 解析布尔开关；`1`/`true`/`yes`/`on`（大小写不敏感）为真，其余（含未配置）为假。
+fn parse_bool(key: &str) -> bool {
+    matches!(
+        env_or(key, "").to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    )
 }
 
 fn parse_usize(key: &str, default: usize) -> Result<usize, String> {
@@ -212,5 +312,32 @@ fn parse_u64(key: &str, default: u64) -> Result<u64, String> {
             .parse::<u64>()
             .map_err(|_| format!("{key} must be a positive integer")),
         Err(_) => Ok(default),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overrides_win_over_env_for_bind_and_key() {
+        let overrides = EnvOverrides {
+            bind_addr: Some("127.0.0.1:9999".to_owned()),
+            api_key: Some("sidecar-secret".to_owned()),
+            db_path: Some(PathBuf::from("/tmp/dsh-override.db")),
+            plugin_root: Some(PathBuf::from("/tmp/dsh-override-plugins")),
+        };
+        let cfg = Config::from_env_with(overrides).expect("config should build");
+        assert_eq!(cfg.bind_addr, "127.0.0.1:9999");
+        assert_eq!(cfg.api_key.as_deref(), Some("sidecar-secret"));
+        assert_eq!(cfg.db_path, PathBuf::from("/tmp/dsh-override.db"));
+        assert_eq!(cfg.plugin_root, PathBuf::from("/tmp/dsh-override-plugins"));
+    }
+
+    #[test]
+    fn empty_overrides_falls_back_to_env() {
+        // 不依赖具体环境值，仅保证无覆盖项时不报错。
+        let cfg = Config::from_env().expect("from_env should build");
+        let _ = cfg.bind_addr;
     }
 }

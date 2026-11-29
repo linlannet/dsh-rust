@@ -1,0 +1,14 @@
+{
+  "code": "00000",
+  "info": "ok",
+  "data": [
+    {
+      "agentId": "agent-1",
+      "sessionId": "sess-1",
+      "title": "演示会话",
+      "lastMessage": "echo: hi",
+      "createdAt": "2026-11-29T00:00:00Z",
+      "updatedAt": "2026-11-29T00:00:01Z"
+    }
+  ]
+}

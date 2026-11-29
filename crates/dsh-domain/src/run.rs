@@ -1,6 +1,6 @@
 //! 运行事件与状态。
 
-use dsh_types::{Error, JsonValue};
+use dsh_types::{AgentId, Error, JsonValue, RunId, SessionId};
 
 /// 工具调用状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +92,17 @@ pub struct Usage {
 /// 运行事件。
 #[derive(Debug, Clone, PartialEq)]
 pub enum RunEvent {
+    /// 运行开始：桌面 profile 据此发出 `meta` 并登记 `agentId → runId`。
+    ///
+    /// 原生 SSE 契约不包含该事件，`sse::encode` 会跳过它。
+    Started {
+        /// 目标 Agent。
+        agent_id: AgentId,
+        /// 会话 ID。
+        session_id: SessionId,
+        /// 运行 ID。
+        run_id: RunId,
+    },
     /// 文本增量。
     Chunk {
         /// 消息 ID。
@@ -113,6 +124,21 @@ pub enum RunEvent {
         result: Option<JsonValue>,
         /// 错误（failed）。
         error: Option<Error>,
+    },
+    /// 工具调用命中审批策略，运行已挂起等待人工决策。
+    ///
+    /// 原生 SSE 契约不包含该事件，`sse::encode` 会跳过它；桌面 profile 映射为 `approval`。
+    ApprovalRequired {
+        /// 审批单 ID。
+        approval_id: String,
+        /// 运行 ID。
+        run_id: RunId,
+        /// 工具名。
+        tool_name: String,
+        /// 调用参数。
+        arguments: JsonValue,
+        /// 命中的策略摘要。
+        policy: String,
     },
     /// 正常终止。
     Done {

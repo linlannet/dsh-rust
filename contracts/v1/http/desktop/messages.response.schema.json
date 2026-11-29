@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.messages.response",
+  "title": "DesktopMessagesEnvelope",
+  "description": "GET /api/harness/console/sessions/{id}/messages 响应：统一信封包裹 ConversationMessage 数组。",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": { "$ref": "conversation-message.schema.json" }
+        }
+      }
+    }
+  ]
+}

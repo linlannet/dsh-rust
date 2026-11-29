@@ -1,0 +1,24 @@
+{
+  "code": "00000",
+  "info": "ok",
+  "data": [
+    {
+      "role": "user",
+      "content": "hi",
+      "createdAt": "2026-11-29T00:00:00Z"
+    },
+    {
+      "role": "assistant",
+      "content": "echo: hi",
+      "createdAt": "2026-11-29T00:00:01Z"
+    },
+    {
+      "role": "tool",
+      "content": "{\"now\":\"2026-11-29T00:00:01Z\"}",
+      "toolName": "clock",
+      "callId": "call-1",
+      "status": "completed",
+      "createdAt": "2026-11-29T00:00:01Z"
+    }
+  ]
+}

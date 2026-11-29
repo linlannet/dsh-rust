@@ -158,9 +158,9 @@ async fn install_list_deactivate_flow_registers_and_removes_tool() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{list}");
-    assert_eq!(list["hostAvailable"], true);
-    assert_eq!(list["plugins"][0]["pluginId"], "sample-plugin");
-    assert_eq!(list["plugins"][0]["state"], "active");
+    assert_eq!(list["code"], "00000");
+    assert_eq!(list["data"][0]["pluginId"], "sample-plugin");
+    assert_eq!(list["data"][0]["status"], "ACTIVE");
 
     let (status, body) = send(
         app.clone(),
@@ -290,16 +290,17 @@ async fn token_is_required_when_configured() {
         request("GET", "/api/harness/plugins", None, LOOPBACK, None),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(body["code"], "invalid_request");
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert_eq!(body["code"], "A0401");
     // 错 token
     let (status, body) = send(
         app.clone(),
         request("GET", "/api/harness/plugins", None, LOOPBACK, Some("wrong")),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    // 正确 token → 通过鉴权，但未启用宿主 → unavailable
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert_eq!(body["code"], "A0401");
+    // 正确 token → 通过鉴权，但未启用宿主 → 空数组
     let (status, body) = send(
         app.clone(),
         request(
@@ -312,7 +313,8 @@ async fn token_is_required_when_configured() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["hostAvailable"], false);
+    assert_eq!(body["code"], "00000");
+    assert_eq!(body["data"], json!([]));
 }
 
 #[tokio::test]
@@ -325,7 +327,7 @@ async fn loopback_required_when_no_token() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(body["code"], "invalid_request");
+    assert_eq!(body["code"], "A0400");
     // 回环 → 通过鉴权
     let (status, _body) = send(
         app.clone(),
@@ -373,6 +375,6 @@ async fn unavailable_when_host_not_enabled() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["hostAvailable"], false);
-    assert_eq!(body["plugins"], json!([]));
+    assert_eq!(body["code"], "00000");
+    assert_eq!(body["data"], json!([]));
 }

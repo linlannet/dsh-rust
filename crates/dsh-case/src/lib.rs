@@ -5,10 +5,12 @@
 mod blocking;
 
 pub mod event_sink;
+pub mod policy;
 pub mod run_registry;
 pub mod runner;
 
 pub use dsh_domain::ToolRegistry;
 pub use event_sink::{CollectSink, EventSink};
-pub use run_registry::{RunRegistration, RunRegistry, new_run_id};
+pub use policy::ToolPolicyRuntime;
+pub use run_registry::{RunRegistration, RunRegistry, new_approval_id, new_run_id};
 pub use runner::{AgentService, RunOutcome, RunRequest, RunnerConfig, ToolCallRecord};

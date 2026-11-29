@@ -1,0 +1,394 @@
+# DeepSeek Harness Rust v0.2.3 设计文档：桌面兼容面 + 能力补全
+
+> 配套：`spec.md`（需求与验收 A1–A23）、`tasks.md`（实施顺序 P1–P17）
+>
+> 一句话：**在不破坏原生契约的前提下，让 rust 服务长出桌面认识的皮，并把审批/鉴权/治理/安全/契约冻结等递延能力一次性补齐。**
+
+## 一、总体架构
+
+```text
+dsh-desktop (Tauri 2 + React 19)
+  │  REST: {code,info,data}   SSE: meta/chunk/step_break/tool_result/approval/question/done/error
+  ▼
+┌──────────────────────────────────────────────────────────────────────────┐
+│ crates/dsh-http                                                          │
+│  /api/harness/**         ──► compat::desktop  (桌面兼容面，新增)         │
+│  /api/agent/stream       ──► 分流：桌面体 → sse_profile；原生体 → sse   │
+│  /api/agent/{id}/cancel  ──► compat::desktop (新增)                     │
+│  /api/harness/approvals/**, /questions/** ──► 审批/人工介入面（新增）   │
+│  /api/harness/settings/**, /api/agent/workspaces ──► T1 设置面（新增）  │
+│  鉴权中间件（X-API-Key/Bearer）+ 多租户 tenant 提取器（新增）            │
+│  CORS 中间件（手写，新增）                                                │
+└───────────────┬──────────────────────────────────────────────────────────┘
+                ▼
+        dsh-case（AgentService / Runner / RunRegistry）
+          ├─ ToolHook：0.2.2 静态决策 → 0.2.3 动态审批（挂起/恢复）
+          ├─ RunRegistry：增加挂起态、审批单、question 槽
+          └─ 租户上下文透传
+                ▼
+        dsh-domain / dsh-types（契约新增：审批/提问/插件事件，冻结 1.0.0）
+                ▼
+        dsh-infra（SessionRepository/EventLog 抽象后端；归档/清理；导出）
+                ▼
+        dsh-plugin-host（多实例/隔离；热重载；签名/权限声明校验）
+```
+
+关键约束沿用 0.2.2：`http → case → domain → types` 不新增环；兼容层与新能力只做**翻译/编排**，不重复实现业务；不引入第三方依赖；`contracts/v1` 既有 schema/字段不可变。
+
+## 二、双契约分流
+
+### 2.1 判定规则
+
+| 入口 | 判定 | 走向 |
+| --- | --- | --- |
+| `/api/harness/**` | 前缀即兼容面 | 统一 envelope |
+| `POST /api/agent/stream` | 请求体含 `message`（字符串）→ 桌面 | 桌面 SSE profile |
+| `POST /api/agent/stream` | 请求体含 `content`（数组）→ 原生 | 0.2.2 的 `sse::encode` |
+| `POST /api/agent/message` | 原生 | 原样 |
+| `POST /api/agent/{agentId}/cancel` | 路径参数版本（桌面） | 兼容处理 |
+| `POST /api/agent/cancel` | 既有 | 原样 |
+
+判定放在 handler 内、解析 DTO 之前：用 `serde_json::Value` 探测 `message`/`content` 键，再分别反序列化。同一路由两种 body 都合法，不破坏 0.2.2 契约测试。
+
+### 2.2 为什么不改桌面兼容面
+
+桌面版本节奏与本仓库不同步；`External` 模式已存在，兼容层落地即用，回滚只需停服务；桌面已把「谁是后端」抽象成 HTTP + 端口探测，适配成本集中在 rust 一侧。桌面侧仅需 Managed 拉起逻辑与审批/提问 UI 的消费端变更（见 spec §7）。
+
+## 三、兼容层设计
+
+### 3.1 模块划分（新增）
+
+```text
+crates/dsh-http/src/compat/
+├── mod.rs        # CompatState、envelope 包装、Degraded 标记、错误码映射
+├── desktop.rs    # /api/harness/* 与 /api/agent/{id}/cancel 路由
+├── dto.rs        # 桌面 DTO（SessionSummary/ConversationMessage/HarnessPlugin/…）
+├── sse_profile.rs# 运行期把 RunEvent 翻译为桌面事件
+├── approval.rs   # 审批/提问运行时端点（§五、§六）
+└── settings.rs   # T1 设置面（工作区/模型，§三.7）
+```
+
+`CompatState` 持有：`Arc<AgentService>`、`Option<Arc<PluginHostService>>`、`agent_runs: Mutex<HashMap<String,String>>`（`agentId→runId`）、`models`、`tenant_extractor`。
+
+### 3.2 Envelope
+
+`{code:"00000","info":"ok","data":<payload>}`。成功 HTTP 200；列表型 `data` 一律数组（空则 `[]`）。错误码映射：
+
+| 内部 | 桌面 code | HTTP | info 示例 |
+| --- | --- | --- | --- |
+| `InvalidRequest` | `A0400` | 400 | 请求参数不合法：… |
+| 鉴权失败 | `A0401` | 401 | 缺少或错误的 API Key |
+| `NotFound` | `A0404` | 404 | 会话不存在 |
+| `Conflict` | `A0409` | 409 | 该会话正在执行，请先停止 |
+| `Timeout` | `A0504` | 504 | 智能体响应超时 |
+| `Unavailable` | `A0503` | 503 | 智能体服务不可用 |
+| `InvalidResponse`/`Internal` | `A0500` | 500 | 智能体内部错误 |
+
+0.2.2 原生插件管理端点不加信封，保持契约。
+
+### 3.3 SSE profile 映射
+
+桌面白名单：`meta / chunk / reasoning / tool / tool_result / approval / question / finish / done / step_break / error`。新增 `approval`/`question`（本版）。映射表：
+
+| `RunEvent` | 桌面 event | payload |
+| --- | --- | --- |
+| `RunStarted` | `meta` | `{sessionId, runId, agentId}` |
+| `AssistantDelta` | `chunk` | `{content, delta, messageId}` |
+| `ToolCall{running}` | `step_break` | `{toolName, callId, status, arguments}` |
+| `ToolCall{success/failed}` | `step_break` + `tool_result` | `{…,status}` / `{callId,toolName,result,error}` |
+| `ApprovalRequired`（新） | `approval` | `{approvalId, runId, toolName, arguments, policy}` |
+| `QuestionAsked`（新） | `question` | `{questionId, runId, question, options?}` |
+| `AssistantCompleted`/`RunFinished` | `done` | `{sessionId, runId, finishReason, usage}` |
+| `Error` | `error` | `{code, message}` |
+| 心跳 | `: keepalive` | — |
+
+`sse_profile::encode_desktop` 与 `sse::encode` 并列，由分流选择；预算/keepalive/单终态复用 `SseStream` 外壳。
+
+### 3.4 会话与消息映射
+
+| 桌面字段 | 来源 |
+| --- | --- |
+| `SessionSummary.agentId` | 会话 id（`agentId=sessionId`） |
+| `title` | 首条 user 消息截断 40 字；无则「新会话」 |
+| `lastMessage` | 末条消息文本截断 80 字 |
+| `updatedAt/createdAt` | 存储时间（RFC3339） |
+| `ConversationMessage` | 原生 `ChatMessage` 投影 |
+
+### 3.5 插件页映射
+
+| 桌面调用 | 兼容实现 |
+| --- | --- |
+| `GET /api/harness/plugins` | `data=[{pluginId,displayName,pluginVersion,runtimeType,status,tools}]`；宿主不可用 `[]` |
+| `activate`/`enable` | → `activate` |
+| `disable` | → `deactivate` |
+| `uninstall` | `A0400` + 提示本版用 deactivate |
+| `analyze-jar`/`analyze-maven` | `A0400` + 提示只支持服务端路径安装 |
+
+状态映射：`installed→REGISTERED, active→ACTIVE, inactive→DISABLED, failed→FAILED`。
+
+### 3.6 降级面（T2）
+
+`/api/harness/*` 未命中显式路由时：`GET` → `{"code":"00000","info":"ok","data":[]}` + `X-DSH-Degraded: 1` + WARN 日志；其它方法 → `{"code":"00000","data":null}`。`DSH_COMPAT_STRICT=1` 时改 404。兜底仅限 `/api/harness` 前缀；`/api/agent/*`、`/api/sessions/*` 保持严格 404。
+
+### 3.7 T1 设置面
+
+- `/api/agent/workspaces` CRUD：以配置的工作区根为白名单，越界 `A0400`。
+- `/api/harness/settings/models*`：只读列出可用模型；写操作（切换默认模型等）在本版以内存态生效 + `A0400` 提示「完整模型管理见后续」——注意：模型配置仍由 spawn 时环境变量注入，运行时切换 = 重启 sidecar（Managed 模式）或重启服务（External）。
+
+## 四、鉴权、CORS 与多租户
+
+### 4.1 鉴权（完整体系，本版交付）
+
+- `DSH_API_KEY`：配置后启用校验。支持 `X-API-Key` 与 `Authorization: Bearer`。
+- 多 key：`DSH_API_KEY` 支持逗号分隔多值；管理端点 `GET/POST/DELETE /api/harness/settings/api-keys`（需 `DSH_PLUGIN_ADMIN_TOKEN` 或回环）增删 key。key 不落日志、不落普通存储（仅内存/受限文件）。
+- 免鉴权白名单：`GET /health`、`GET /api/harness/config/effective`。
+- 未配置时不校验（与 0.2.2 一致，External 开箱即用）。
+- 与 `DSH_PLUGIN_ADMIN_TOKEN` 职责分离：前者管 API 访问，后者管插件管理端点。
+
+### 4.2 多租户隔离（本版交付）
+
+- `tenant_id` 来源：`X-Tenant-Id` 头（External 多租户场景）或桌面在 spawn 时注入（Managed 单租户固定值）。缺失时归默认租户 `default`。
+- 隔离粒度：会话/事件/插件配置按 `tenant_id` 行级过滤；所有 Repository 查询强制带 `tenant_id` 条件。
+- 实现：在 `dsh-case` 的服务入口注入 `TenantContext`，Repository trait 方法签名增加 `tenant_id` 参数（0.2.2 的无租户调用传 `default`，保持兼容）。
+- 安全：跨租户访问一律 `A0404`（不泄露存在性）；集成测试断言跨租户不可见。
+
+### 4.3 CORS
+
+手写中间件（不引 tower-http）：对带 `Origin` 的请求回显 `Access-Control-Allow-Origin`、`Vary: Origin`，允许 `Content-Type, X-API-Key, Authorization, X-Tenant-Id, Last-Event-ID`；`OPTIONS` 直接 204。允许 origin 由 `DSH_CORS_ORIGINS` 配置，默认 `tauri://localhost,http://tauri.localhost,http://localhost:1420`。SSE 补充 `X-Accel-Buffering: no`。
+
+## 五、审批与权限矩阵
+
+### 5.1 类型与匹配规则（`dsh-types::policy`）
+
+策略纯数据 + 匹配逻辑，`dsh-types` 定义、`dsh-case`/`dsh-http`/`dsh-runtime` 共用：
+
+```text
+PolicyAction      = allow | deny | approve
+TimeoutAction     = allow | deny（默认 deny）
+PolicyCondition   = { path, equals?, prefix? }        # path 支持 "path"/"args.path"
+PolicyRule        = { tool, action, arguments[]?, reason? }
+ToolPolicy        = { rules: PolicyRule[], default: PolicyAction = allow }
+PolicyDecision    = Allow | Deny{reason} | Approve{reason}
+ApprovalStatus    = pending | approved | rejected
+ApprovalDecision  = Approve{arguments?} | Reject{reason}
+ApprovalTicket    = { id, run_id, session_id, tenant_id, tool_name, arguments,
+                      policy, created_at, status, resolved_at? }
+```
+
+- `ToolPolicy::evaluate(tool, arguments)`：规则按声明顺序**首个匹配生效**；`tool` 支持 `*` 通配（手写 glob，不引第三方依赖）；`arguments` 条件全部满足才算命中；未命中走 `default`。
+- `default` 缺省 `allow`：未配置策略时行为与 0.2.2 完全一致。
+- `ApprovalDecision::Approve` 可携带修改后的 `arguments`，用于「批准并改参数」。
+- 0.2.2 的 Hook 静态 `deny` 继续作为独立的、优先级更高的短路层保留，不并入策略规则。
+
+### 5.2 运行期策略（`dsh-case::ToolPolicyRuntime`）
+
+`ToolPolicyRuntime { policy: RwLock<ToolPolicy>, approval_timeout: Duration, on_timeout: TimeoutAction }`：
+
+- `evaluate(tool, args)` 转调 `ToolPolicy::evaluate`；
+- `snapshot()` / `replace(policy)` 供 `/api/harness/settings/policies` 读写；
+- `approval_timeout()` / `on_timeout()` 供 runner 使用。
+
+`AgentService` 通过 `with_tool_policy(Arc<ToolPolicyRuntime>)` 注入；未注入时不做策略判定。
+
+### 5.3 挂起/恢复（`RunRegistry`）
+
+`RunRegistry` 新增两块状态：
+
+- `suspended: HashMap<RunId, Suspension>`，`Suspension { approval_id, sender: oneshot::Sender<ApprovalDecision> }`；
+- `approvals: HashMap<String, ApprovalTicket>`。
+
+对外方法：
+
+| 方法 | 语义 |
+| --- | --- |
+| `suspend(run_id, ticket) -> oneshot::Receiver<ApprovalDecision>` | 登记审批单与挂起槽 |
+| `resolve_approval(id, decision)` | 未知 `NotFound`、已决 `Conflict`；更新 `status/resolved_at`、移除挂起槽并唤醒 run |
+| `pending_approvals(tenant)` | 仅 `pending`，按创建时间升序，租户过滤 |
+| `deny_all_suspended(reason)` | 关闭时把所有在途挂起按 `Reject` 处理 |
+| `RunRegistration::drop` | 清理该 run 的挂起槽与待决审批单，避免超时/取消后残留 |
+
+审批单 id 采用 `apv-<millis>-<counter>`（模式同 `new_run_id`）。
+
+### 5.4 Runner 判定链
+
+工具调用前依次经过：
+
+1. **PRE Hook**（0.2.2）：`block`/`deny` 直接以 `conflict` 短路，工具不执行、不调 POST；
+2. **策略**：`deny` → `conflict`；`approve` → 生成审批单、`runs.suspend`、`sink.emit(RunEvent::ApprovalRequired)`，随后 `tokio::select!` 同时等待审批结果、取消信号与 `approval_timeout`：
+   - 批准 → 用（可能被修改的）参数继续执行；
+   - 拒绝 → 该工具以 `conflict` 失败，run 继续后续模型步；
+   - 取消 → run 以 `FinishReason::Cancelled` 收尾；
+   - 超时 → 先 `resolve_approval(Reject{timed out})` 清理，再按 `on_timeout`（默认 deny）处理；
+3. **执行体**（`call_async` 优先，回退 `spawn_blocking`）；
+4. **POST Hook**（仅通知）。
+
+runner 内部用 `ToolOutcome { Done(Result<JsonValue, Error>), Cancelled }` 区分「工具失败」与「运行取消」，避免取消被误记为工具错误。
+
+### 5.5 事件与 HTTP
+
+- 新事件 `RunEvent::ApprovalRequired { approval_id, run_id, tool_name, arguments, policy }`。
+- 原生 `sse::encode` 跳过该事件（与 `Started` 一致），0.2.2 事件序列不变。
+- 桌面 `sse_profile` 映射为 `approval`，载荷 `{approvalId, runId, toolName, arguments, policy}`。
+- 端点：
+  - `GET /api/harness/approvals/runtime/pending` → 统一信封 + `RuntimeApproval[]`（替换现有空数组实现）。
+  - `POST /api/harness/approvals/runtime/{approvalId}/resolve`（**桌面实际调用路径，优先兼容**）：body `{ verdict, arguments?, reason? }`，`verdict` 支持 `ALLOW_ONCE|ALLOW_SESSION|DENY|CANCEL`；`CANCEL` = 拒绝审批并取消 run。
+  - `POST /api/harness/approvals/{id}/approve|reject`（设计文档路径）：与 `resolve` 共用决策逻辑，`approve` 可带修改后的参数。
+  - `GET/PUT /api/harness/settings/policies`：读取/替换内存策略；需 `DSH_PLUGIN_ADMIN_TOKEN` 或回环访问。
+- 错误映射沿用兼容层：未知审批单 `A0404`、重复决策 `A0409`、未知 verdict `A0400`、策略运行时缺失 `A0503`。
+
+### 5.6 配置与关闭
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `DSH_TOOL_POLICY` | 未配置 | 策略 JSON 文件路径；读取/解析失败启动即失败（非零退出 + 中文 stderr） |
+| `DSH_APPROVAL_TIMEOUT_S` | `300` | 审批等待秒数，`0` 视为非法 |
+| `DSH_APPROVAL_ON_TIMEOUT` | `deny` | 超时动作：`allow` / `deny` |
+
+- 服务启动日志增加 `tool_policy_rules` 与 `approval_timeout_s`。
+- 关闭流程在插件退停与 run 排空之前调用 `runs().deny_all_suspended("service shutting down")`，保证在途挂起不卡死。
+
+### 5.7 契约与测试
+
+- 新增 schema：`v1/http/desktop/approval.schema.json`、`approvals.response.schema.json`、`v1/policy/tool-policy.schema.json`；
+- 新增 fixture：`fixtures/http/desktop/005-approvals`、`006-policies`，登记 `fixtures/index.json`；
+- 单测：`dsh-types` 覆盖通配/参数条件/默认放行；`dsh-case` 覆盖 allow/deny/approve（批准、拒绝、超时、取消）与 `RunRegistry` 挂起槽；`dsh-http` 集成测试覆盖「命中策略 → SSE `approval` → GET pending → resolve → `done`」；
+- 契约门禁：`validate.mjs` 0 error/0 warning、`generate-openapi.mjs --check` 无差异。
+
+> **实现状态（P7 已完成）**：`dsh-types::policy`、`dsh-case::{policy,run_registry,runner}`、`dsh-http::compat::approval`、`apps/dsh-runtime/{config,main}.rs` 已落地；新增单测 7 个（runner 策略/审批路径）、集成测试 3 个（审批流/未知单/未知 verdict），全量门禁绿。
+
+### 5.8 与 0.2.2 Hook 的关系
+
+0.2.2 `PluginHook` 的 `PRE` 静态决策（allow/deny/超时 fail-open）保持不变；本版在其后插入审批判定层：静态 deny 短路 → 否则查策略 → `approve` 则挂起。`POST` hook 不变。
+
+## 六、人工介入（提问）
+
+- 模型在推理中可发起 `question`：`Question { id, run_id, tenant_id, question, options?, created_at, status }`。
+- 发出 SSE `question` 事件，run 阻塞等待回答；桌面经 `/api/harness/questions/{id}/answer` 提交回答或 `/skip`。
+- 超时未答按策略默认值处理。
+- 提问与审批共用挂起/恢复机制（`RunRegistry` 的挂起槽区分 `approval`/`question`）。
+
+## 七、事件治理与会话导出/审计
+
+### 7.1 事件归档/清理
+
+- 策略配置：`DSH_EVENT_RETENTION_DAYS`（保留天数）、`DSH_EVENT_ARCHIVE_BEFORE_CLEAN`（清理前是否归档）、归档目标路径 `DSH_EVENT_ARCHIVE_DIR`。
+- 后台任务（tokio interval）：扫描超过保留期的 `session_event`，归档则写入 `<archive_dir>/<tenant>/<date>.jsonl` 后删除原行；不归档则直接删除。
+- 归档不影响在途 run（只处理已结束 run 的事件）；归档文件可读回用于审计。
+- 清理失败不阻断服务（告警 + 下次重试）。
+
+### 7.2 会话导出/审计
+
+- `GET /api/sessions/{id}/export?format=jsonl`：导出该会话全部事件为 JSONL（流式下载）。
+- 审计视图：`GET /api/audit/sessions`（只读分页，按时间/租户过滤），字段同 `SessionSummary` + `event_count`。
+- 导出/审计均受鉴权与租户隔离约束。
+
+## 八、可插拔存储后端
+
+- 抽象：`dsh-domain` 已有的 `SessionRepository`/`EventLog` trait 即后端接口；本版把实现选择从 `dsh-runtime` 的硬编码改为**注册表模式**：`StorageBackend` trait（`open(config) -> (SessionRepository, EventLog)`），`DSH_STORE` 选择实现（`sqlite`/`memory` 内置），预留扩展点。
+- 不新增第三方存储后端实现；仅把切换路径打通，并确保 `memory` 与 `sqlite` 功能等价（集成测试同用例跑两种后端）。
+- 多租户 `tenant_id` 过滤在 trait 方法签名层统一，各后端实现都必须遵守。
+
+## 九、插件安全
+
+### 9.1 签名校验
+
+- 插件清单（manifest）支持可选 `signature` 字段；加载时用配置的公钥（`DSH_PLUGIN_VERIFY_KEYS`，逗号分隔）验签。
+- 配置 `DSH_PLUGIN_REQUIRE_SIGNATURE=1` 时，无签名或验签失败的插件拒绝加载并记 `failed`。
+- 仅校验清单声明的内容哈希，不做 JVM 字节码级校验（边界声明同 0.2.2）。
+
+### 9.2 运行沙箱与权限声明
+
+- 插件 manifest 声明 `permissions`（允许访问的 tool 名/路径前缀/网络等）；宿主在调用前校验，越权拒绝并记审计。
+- rust 侧对文件类工具继续用 `ReadFileSandbox` 做路径白名单；插件调用的工具参数同样经过沙箱。
+- 权限声明缺失时取最小权限（仅内置工具，无文件/网络）。
+
+## 十、宿主多实例与热重载
+
+### 10.1 多实例/隔离
+
+- `PluginHostSupervisor` 从单实例升级为**实例池**：可配置 `DSH_PLUGIN_HOST_INSTANCES`（默认 1）；按插件路由到指定实例，实现插件间隔离。
+- 容器隔离：预留 `container_mode`（`none`/`process`），本版交付 `process`（每实例独立子进程），容器运行时（docker 等）留接口不实现。
+- 实例故障：单实例崩溃按 0.2.2 退避重启，不影响其它实例上的在途调用。
+
+### 10.2 热重载细粒度
+
+- 支持单插件 `reload`：`POST /api/harness/plugins/{id}/reload` → 停用 → 重新加载清单 → 激活，不重启宿主、不影响其它插件的在途调用。
+- 重载期间该插件的新调用排队或返回 `Unavailable`（可配），在途调用等待完成（带超时）。
+
+## 十一、插件事件流扩展
+
+- 0.2.2 插件事件只记日志；本版把插件生命周期（installed/activated/deactivated/failed）与调用（start/result）作为**新事件类型**写入 `session_event` 并扩展 SSE。
+- 新增事件走**新事件名**（如 `plugin_lifecycle`、`plugin_tool_call`），原生 12 类事件与 4 类 SSE 事件不变；原生客户端按白名单忽略未知事件，兼容。
+- 契约升版：新事件类型纳入 `contracts/v1` 并录制 fixture，作为冻结 1.0.0 的一部分。
+
+## 十二、契约冻结 1.0.0
+
+- 本版所有新增契约（桌面兼容 schema、审批/提问 schema、插件事件扩展）全部录入 `contracts/v1`，补 fixtures，通过 `validate.mjs` 与 `contract_replay.rs`。
+- 录制通过后 `CONTRACT_VERSION` 从 `1.0.0-draft.1` 升为 `1.0.0`；`/health`、`/api/harness/config/effective` 同步返回。
+- 升版为**收口动作**（P16）：在 P1–P15 全部完成并门禁绿后执行；升版前不发版。
+- 既有 schema/字段保持不变，只新增；原生端点双轨并存，保证 0.2.1/0.2.2 客户端不破坏。
+
+## 十三、部署与启动
+
+### 13.1 External
+
+```bash
+DSH_BIND_ADDR=127.0.0.1:8090 \
+DSH_STORE=sqlite DSH_DB_PATH=~/dsh/data.db \
+DSH_MODEL=deepseek DEEPSEEK_API_KEY=... \
+DSH_API_KEY=... \
+dsh-runtime
+```
+
+先 rust 后桌面；未设 `DSH_AGENT_URL` 时桌面探测 8090 可达即复用，否则走 Managed（13.2）。External 用户建议显式设 `DSH_AGENT_URL` 避免误判。
+
+### 13.2 Managed sidecar 接口契约（已实现，P6）
+
+- 二进制名 `dsh-runtime`（Windows `.exe`）。
+- `--version` → stdout `dsh-runtime <version>` 立即退出 0；`--help` → 用法退出 0；未知参数 → stderr 中文 + 退出 2。
+- `--bind <host:port>` / `--api-key <token>` / `--data-dir <dir>` 覆盖环境变量（经 `EnvOverrides`，不用 `set_var`）。
+- 绑定成功后 stdout 写单行 `{"event":"ready","host","port","pid","version","contract"}` 并 flush（tracing 强制 stderr，保证为首行）。
+- 捕获 SIGINT/SIGTERM 优雅退出：停监督器 → 宿主优雅(5s) → 排空 run(5s) → 退出 0；配置/绑定错误退出 1。
+- 桌面侧先 SIGTERM、等 ≤10s、再 SIGKILL 兜底。
+
+## 十四、实施顺序与里程碑
+
+| 阶段 | 内容 | 出口 | 状态 |
+| --- | --- | --- | --- |
+| P1 | 契约：桌面 schema + openapi + fixtures | `validate.mjs`/`--check` 绿 | 已完成 |
+| P2 | 兼容层骨架：信封、错误码、CORS、`config/effective`、鉴权中间件 | 桌面 `readHealth` 通过 | 已完成 |
+| P3 | 会话面：sessions/messages 映射（只读）+ 租户隔离基础 | A2/A5 通过 | 已完成 |
+| P4 | 对话面：桌面 stream profile + 取消 + `done.sessionId` | A3/A4 通过 | 已完成 |
+| P5 | 插件页 + T1/T2 降级面 + API Key | A6/A7/A8 通过 | 已完成 |
+| **P6** | **Sidecar 托管契约（CLI/ready/SIGTERM/退出码/smoke）** | A10/A11/A12 通过 | **已完成** |
+| P7 | 审批与权限矩阵：策略、审批单、挂起/恢复 | A13 通过 | 已完成 |
+| P8 | 人工介入：question 事件、回答端点 | A14 通过 | 待办 |
+| P9 | 完整鉴权：多 key 管理、Bearer、白名单 | A15 通过 | 待办 |
+| P10 | 多租户：tenant 提取、行级隔离 | A16 通过 | 待办 |
+| P11 | 事件归档/清理 + 会话导出/审计 | A17/A18 通过 | 待办 |
+| P12 | 可插拔存储后端 | A19 通过 | 待办 |
+| P13 | 插件安全：签名校验、沙箱、权限声明 | A20 通过 | 待办 |
+| P14 | 宿主多实例/容器隔离 + 热重载细粒度 | A21 通过 | 待办 |
+| P15 | 插件事件流扩展（session_event + SSE） | A22 通过 | 待办 |
+| P16 | 契约冻结：录制全量 fixture、`CONTRACT_VERSION` → `1.0.0` | A23 通过 | 待办 |
+| P17 | 文档、README、全量回归 + 两仓协同发布 | A9 与门禁全绿 | 待办 |
+
+> **并行性**：P6（sidecar）已完成，可先行联调；P2–P5（桌面接入）为一条链；P7–P8（审批/提问）共享挂起机制；P9–P10（鉴权/多租户）是横切关注点，建议在 P2 骨架后尽早插入（影响后续所有端点）；P11–P15（治理/存储/安全/宿主/事件）相对独立可并行；P16（契约冻结）必须在 P1–P15 全绿后收口；P17 最后。
+
+## 十五、风险与备选
+
+| 项 | 决策 | 备选（未采用） |
+| --- | --- | --- |
+| 适配方向 | rust 长出兼容层 | 改桌面适配原生契约（发布耦合、回滚困难） |
+| 契约隔离 | 新前缀 + 请求体分流 | 全局改信封（破坏 0.2.1/0.2.2 契约） |
+| 未覆盖端点 | 前缀内空态 + 降级头 | 404（桌面整页报错） |
+| 鉴权 | 可选 `DSH_API_KEY` + 多 key 管理 | 复用插件 token（语义混淆） |
+| SSE 事件 | 双 profile 并行，扩展走新事件名 | 统一改桌面事件名（破坏原生契约与回放） |
+| 审批挂起 | run 阻塞 + 超时默认 deny | 异步审批后重跑（语义复杂、状态难一致） |
+| 多租户 | 同库行级 `tenant_id` 隔离 | 分库/分实例（运维成本高，本版非目标） |
+| 存储 | trait 注册表，内置 sqlite/memory | 引入第三方后端（违反不新增依赖） |
+| 插件安全 | 清单签名 + 权限声明 + 路径沙箱 | JVM 沙箱重写（超出范围、边界已声明） |
+| 契约冻结 | 只新增、原生双轨，最后升 1.0.0 | 一次性重写契约（破坏存量客户端） |
+| CLI 解析 | 手写 `std::env::args()` | 引入 clap（违反不新增依赖） |
+| ready 信号 | stdout 单行 JSON | 仅靠 HTTP 轮询（首启延迟高） |
+| 关闭信号 | rust 捕获 SIGTERM，桌面 SIGTERM→SIGKILL 兜底 | 桌面直接 child.kill()（SIGKILL，孤儿进程） |

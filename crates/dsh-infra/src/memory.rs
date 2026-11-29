@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use dsh_domain::{EventLog, Session, SessionRepository};
-use dsh_types::{Error, ErrorCode, SessionEvent, SessionId};
+use dsh_types::{Error, ErrorCode, SessionEvent, SessionId, TenantId};
 
 /// 进程内会话仓库，仅用于骨架与测试，不提供持久化。
 #[derive(Debug, Default)]
@@ -35,6 +35,24 @@ impl SessionRepository for InMemorySessionRepository {
             .map_err(|_| Error::new(ErrorCode::Internal, "session store lock poisoned"))?;
         sessions.insert(session.id.clone(), session.clone());
         Ok(())
+    }
+
+    fn list(&self, tenant: Option<&TenantId>, limit: usize) -> Result<Vec<Session>, Error> {
+        let mut sessions = self
+            .sessions
+            .lock()
+            .map_err(|_| Error::new(ErrorCode::Internal, "session store lock poisoned"))?
+            .values()
+            .filter(|session| match tenant {
+                None => true,
+                Some(target) => session.tenant.as_ref() == Some(target),
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        // ISO-8601 文本字典序等于时间序，按更新时间倒序排列。
+        sessions.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        sessions.truncate(limit);
+        Ok(sessions)
     }
 }
 
@@ -191,8 +209,10 @@ impl InMemoryRunEventLog {
                     events
                         .iter()
                         .map(|event| match event {
+                            dsh_domain::RunEvent::Started { .. } => "meta",
                             dsh_domain::RunEvent::Chunk { .. } => "chunk",
                             dsh_domain::RunEvent::ToolCall { .. } => "tool_call",
+                            dsh_domain::RunEvent::ApprovalRequired { .. } => "approval",
                             dsh_domain::RunEvent::Done { .. } => "done",
                             dsh_domain::RunEvent::Error { .. } => "error",
                         })

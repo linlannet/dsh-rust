@@ -8,12 +8,20 @@ use super::map_sqlite_error;
 const BASELINE_SQL: &str =
     include_str!("../../../../contracts/v1/persistence/migrations/0001-baseline.sql");
 
-/// 迁移版本号，写入 `schema_migration` 表。
+/// 基线迁移版本号，写入 `schema_migration` 表。
 const BASELINE_VERSION: &str = "0001-baseline";
 
-/// 执行基线迁移；脚本本身幂等，重复调用安全。
+/// 多租户迁移脚本：为 `session` 增加 `tenant` 列。
+const TENANT_SQL: &str =
+    include_str!("../../../../contracts/v1/persistence/migrations/0002-session-tenant.sql");
+
+/// 多租户迁移版本号。
+const TENANT_VERSION: &str = "0002-session-tenant";
+
+/// 依次执行全部迁移；每个脚本由 `schema_migration` 保证至多应用一次。
 pub(crate) fn apply(connection: &mut Connection) -> Result<(), Error> {
     let transaction = connection.transaction().map_err(map_sqlite_error)?;
+    // 0001：建表语句幂等（IF NOT EXISTS），每次都执行。
     transaction
         .execute_batch(BASELINE_SQL)
         .map_err(map_sqlite_error)?;
@@ -23,5 +31,29 @@ pub(crate) fn apply(connection: &mut Connection) -> Result<(), Error> {
             rusqlite::params![BASELINE_VERSION, now_rfc3339()],
         )
         .map_err(map_sqlite_error)?;
+    // 0002：ALTER TABLE 非幂等，仅在未应用时执行。
+    if !is_applied(&transaction, TENANT_VERSION)? {
+        transaction
+            .execute_batch(TENANT_SQL)
+            .map_err(map_sqlite_error)?;
+        transaction
+            .execute(
+                "INSERT INTO schema_migration (version, applied_at) VALUES (?1, ?2)",
+                rusqlite::params![TENANT_VERSION, now_rfc3339()],
+            )
+            .map_err(map_sqlite_error)?;
+    }
     transaction.commit().map_err(map_sqlite_error)
+}
+
+/// 查询某迁移版本是否已应用。
+fn is_applied(transaction: &rusqlite::Transaction<'_>, version: &str) -> Result<bool, Error> {
+    let count = transaction
+        .query_row(
+            "SELECT COUNT(*) FROM schema_migration WHERE version = ?1",
+            [version],
+            |row| row.get::<_, i64>(0),
+        )
+        .map_err(map_sqlite_error)?;
+    Ok(count > 0)
 }
