@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.plugin-status.response",
+  "title": "PluginStatusResponse",
+  "description": "POST /api/harness/plugins/install 与 POST /api/harness/plugins/{pluginId}/deactivate 的响应体；字段与 v1/plugin-host/lifecycle.schema.json#/$defs/pluginStatus 保持一致。",
+  "type": "object",
+  "required": ["pluginId", "state", "version"],
+  "properties": {
+    "pluginId": { "type": "string", "minLength": 1 },
+    "state": {
+      "type": "string",
+      "enum": ["installed", "active", "inactive", "failed"]
+    },
+    "version": { "type": "string" },
+    "tools": { "type": "integer", "minimum": 0 }
+  },
+  "additionalProperties": true
+}

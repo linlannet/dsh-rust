@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.plugins-list.response",
+  "title": "PluginsListResponse",
+  "description": "GET /api/harness/plugins 响应体；宿主不可用时 hostAvailable=false 且 plugins 允许为空数组。",
+  "type": "object",
+  "required": ["plugins", "hostAvailable"],
+  "properties": {
+    "plugins": {
+      "type": "array",
+      "items": { "$ref": "../plugin-host/lifecycle.schema.json#/$defs/pluginStatus" }
+    },
+    "hostAvailable": { "type": "boolean" }
+  },
+  "additionalProperties": true
+}

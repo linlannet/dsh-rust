@@ -40,6 +40,54 @@
       "status": "handwritten-sample"
     },
     {
+      "id": "plugin-host.lifecycle.002-handshake",
+      "path": "plugin-host/002-handshake",
+      "tags": [
+        "plugin-host",
+        "handshake"
+      ],
+      "appliesTo": [
+        "rust"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "plugin-host.hooks.003-hook-deny",
+      "path": "plugin-host/003-hook-deny",
+      "tags": [
+        "plugin-host",
+        "hooks"
+      ],
+      "appliesTo": [
+        "rust"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "plugin-host.failure.004-host-crash",
+      "path": "plugin-host/004-host-crash",
+      "tags": [
+        "plugin-host",
+        "failure"
+      ],
+      "appliesTo": [
+        "rust"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.plugins.001-install",
+      "path": "http/plugins/001-install",
+      "tags": [
+        "http",
+        "plugin"
+      ],
+      "appliesTo": [
+        "rust"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
       "id": "persistence.session.001-replay",
       "path": "persistence/001-session-replay",
       "tags": [

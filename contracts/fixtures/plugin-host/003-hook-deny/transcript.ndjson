@@ -1,0 +1,5 @@
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"dsh-plugin-host/1","clientInfo":{"name":"dsh-rust","version":"0.2.2"}}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"dsh-plugin-host/1","capabilities":["tools","hooks"],"hostVersion":"0.2.2"}}
+{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}
+{"jsonrpc":"2.0","id":2,"method":"hooks/invoke","params":{"hookPoint":"PRE_TOOL_USE","toolName":"plugin__sample__now","arguments":{}}}
+{"jsonrpc":"2.0","id":2,"result":{"decision":"deny","reason":"插件在当前环境禁止对外调用"}}

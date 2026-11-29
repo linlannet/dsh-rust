@@ -1,0 +1,8 @@
+{
+  "pluginId": "sample-plugin",
+  "displayName": "示例插件",
+  "pluginVersion": "0.1.0",
+  "runtimeType": "JAVA_NATIVE",
+  "sourcePath": "./plugins/sample-plugin-0.1.0.jar",
+  "entrypoint": "com.example.SamplePlugin"
+}

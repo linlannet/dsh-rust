@@ -1,0 +1,17 @@
+{
+  "scenario": "plugin-host/003-hook-deny",
+  "contracts": {
+    "envelope": "v1/plugin-host/envelope.schema.json"
+  },
+  "origin": "handwritten-sample",
+  "recorded": false,
+  "capturedAt": null,
+  "source": {
+    "repo": null,
+    "commit": null,
+    "endpoint": "stdio JSON-RPC"
+  },
+  "normalized": ["id", "reason"],
+  "redacted": [],
+  "notes": "PRE_TOOL_USE 返回 deny，Runtime 不发起 tools/call，以 conflict 结束该次调用并在会话中回填失败工具消息。"
+}

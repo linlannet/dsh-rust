@@ -107,6 +107,54 @@ paths:
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/harness/plugins/install:
+    post:
+      operationId: pluginInstall
+      description: 安装并激活插件；sourcePath 必须位于 DSH_PLUGIN_ROOT 之内。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './http/plugin-install.request.schema.json'
+      responses:
+        '200':
+          description: Plugin installed and activated
+          content:
+            application/json:
+              schema:
+                $ref: './http/plugin-status.response.schema.json'
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/harness/plugins:
+    get:
+      operationId: pluginList
+      description: 列出插件状态；宿主不可用时返回 hostAvailable=false 与空列表。
+      responses:
+        '200':
+          description: Plugin states and host availability
+          content:
+            application/json:
+              schema:
+                $ref: './http/plugins-list.response.schema.json'
+  /api/harness/plugins/{pluginId}/deactivate:
+    post:
+      operationId: pluginDeactivate
+      description: 停用插件并注销其工具与提示词；重复调用幂等返回当前状态。
+      parameters:
+        - name: pluginId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: Plugin deactivated
+          content:
+            application/json:
+              schema:
+                $ref: './http/plugin-status.response.schema.json'
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
 components:
   responses:
     InvalidRequest:

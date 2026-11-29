@@ -1,0 +1,17 @@
+{
+  "scenario": "plugin-host/002-handshake",
+  "contracts": {
+    "envelope": "v1/plugin-host/envelope.schema.json"
+  },
+  "origin": "handwritten-sample",
+  "recorded": false,
+  "capturedAt": null,
+  "source": {
+    "repo": null,
+    "commit": null,
+    "endpoint": "stdio JSON-RPC"
+  },
+  "normalized": ["id", "hostVersion", "clientInfo.version"],
+  "redacted": [],
+  "notes": "握手协商 dsh-plugin-host/1；宿主仅声明 tools 与 prompts 能力，客户端随后发送 notifications/initialized，未调用未声明能力的方法。"
+}
