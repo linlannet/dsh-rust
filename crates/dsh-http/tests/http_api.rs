@@ -69,6 +69,87 @@ async fn get_json(app: Router, uri: &str) -> (StatusCode, Value) {
 }
 
 #[tokio::test]
+async fn export_and_audit_sessions() {
+    let app = test_app(FakeScript::Echo);
+    let (status, json) = send_json(
+        app.clone(),
+        "/api/agent/message",
+        r#"{"agentId":"agent-audit","content":[{"type":"text","text":"hello"}]}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let session_id = json["sessionId"].as_str().expect("session id").to_owned();
+
+    // JSONL 导出：一行一个事件，附带下载头。
+    let request = Request::builder()
+        .uri(format!("/api/sessions/{session_id}/export"))
+        .body(Body::empty())
+        .expect("request");
+    let response = app.clone().oneshot(request).await.expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .contains("ndjson")
+    );
+    assert!(
+        response
+            .headers()
+            .get("content-disposition")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .contains(".jsonl")
+    );
+    let bytes = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    let text = String::from_utf8(bytes.to_vec()).expect("utf8");
+    assert!(!text.is_empty());
+    assert!(text.lines().all(|line| line.starts_with('{')), "{text}");
+    assert!(text.contains("run.started"), "{text}");
+
+    // 文本导出。
+    let request = Request::builder()
+        .uri(format!("/api/sessions/{session_id}/export?format=text"))
+        .body(Body::empty())
+        .expect("request");
+    let response = app.clone().oneshot(request).await.expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    let text = String::from_utf8(bytes.to_vec()).expect("utf8");
+    assert!(
+        text.lines().all(|line| line.split('\t').count() >= 3),
+        "{text}"
+    );
+
+    // 审计视图分页。
+    let (status, json) = get_json(app.clone(), "/api/audit/sessions?limit=10&offset=0").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert!(json["total"].as_u64().unwrap_or(0) >= 1, "{json}");
+    assert_eq!(json["limit"], 10);
+    assert_eq!(json["offset"], 0);
+    assert!(
+        json["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .any(|item| item["sessionId"] == session_id.as_str()),
+        "{json}"
+    );
+
+    // 越界分页返回空列表但保留 total。
+    let (status, json) = get_json(app, "/api/audit/sessions?limit=10&offset=1000").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["items"], serde_json::json!([]));
+    assert!(json["total"].as_u64().unwrap_or(0) >= 1);
+}
+
+#[tokio::test]
 async fn health_returns_version_and_contract() {
     let request = Request::builder()
         .uri("/health")

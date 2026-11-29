@@ -6,6 +6,7 @@
 
 ### Added
 
+- 新增 `GET /api/sessions/{session_id}/export?format=jsonl|text`（会话事件导出）与 `GET /api/audit/sessions`（只读分页审计），均受租户隔离约束。
 - 迁移 `0003-event-tenant`：`session_event` 新增 `tenant` 列（默认 `default`），唯一约束改为 `(session_id, tenant, seq)`；`SessionRepository`/`EventLog` 新增租户参数，跨租户读取不可见。
 - 新增 API Key 管理端点：`GET/POST/DELETE /api/harness/settings/api-keys`（需 `DSH_PLUGIN_ADMIN_TOKEN` 或回环）。响应仅返回 `{id,hint,tenant,source,createdAt}`，原始 key 不回显；`DSH_API_KEY`/`DSH_API_KEYS` 支持逗号分隔多值与 `key[:tenant]`，`DSH_API_KEYS_FILE` 为可选的受限持久化文件。
 - 新增 `v1/http/desktop/question.schema.json`、`questions.response.schema.json`、`question-answer.request.schema.json`、`question-answer.response.schema.json`：人工提问列表项（`questionId/agentId?/questions[{id,question,header?,options?,multiSelect}]/createdAt?`）、回答请求与 `{submitted,error?}` 响应。

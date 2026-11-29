@@ -1,10 +1,12 @@
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 
 use dsh_domain::EventLog;
 use dsh_types::{Error, ErrorCode, SessionEvent, SessionId, TenantId};
 use rusqlite::params;
 
+use super::maintenance::{ArchivedEvent, CleanupReport, EventMaintenance, write_archive};
 use super::{SqliteStore, next_event_id};
 
 /// 基于 SQLite 的会话事件日志。
@@ -203,5 +205,103 @@ impl EventLog for SqliteEventLog {
             )
         })?;
         Ok(seq as u64)
+    }
+}
+
+impl EventMaintenance for SqliteEventLog {
+    fn archive_and_cleanup(
+        &self,
+        cutoff: &str,
+        archive_dir: Option<&Path>,
+    ) -> Result<CleanupReport, Error> {
+        // 1) 选出候选事件：早于 cutoff 且会话无在途 run（无会话行的事件也允许清理）。
+        let raw = self.store.with_connection(|connection| {
+            connection
+                .prepare(
+                    "SELECT e.event_id, e.tenant, e.session_id, e.seq, e.type, e.timestamp,
+                            e.payload_json
+                     FROM session_event e
+                     WHERE e.timestamp < ?1
+                       AND NOT EXISTS (
+                           SELECT 1 FROM session s
+                           WHERE s.id = e.session_id AND s.active_run_id IS NOT NULL
+                       )
+                     ORDER BY e.tenant, e.timestamp",
+                )?
+                .query_map(params![cutoff], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, i64>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, String>(6)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })?;
+
+        let mut events = Vec::with_capacity(raw.len());
+        for (event_id, tenant, session_id, seq, event_type, timestamp, payload) in raw {
+            let payload = serde_json::from_str(&payload).map_err(|error| {
+                Error::new(
+                    ErrorCode::StorageUnavailable,
+                    format!("归档事件载荷解析失败: {error}"),
+                )
+            })?;
+            events.push(ArchivedEvent {
+                event_id,
+                tenant: TenantId::parse(tenant).map_err(|error| {
+                    Error::new(
+                        ErrorCode::StorageUnavailable,
+                        format!("归档事件租户非法: {error}"),
+                    )
+                })?,
+                session_id,
+                seq: seq as u64,
+                event_type,
+                timestamp,
+                payload,
+            });
+        }
+
+        let archived = match archive_dir {
+            Some(dir) if !events.is_empty() => write_archive(dir, &events)?,
+            _ => 0,
+        };
+
+        // 2) 删除前二次校验：期间新开始的 run 不得被清理。
+        let cutoff_owned = cutoff.to_owned();
+        let deleted = self.store.with_connection(|connection| {
+            let transaction = connection.unchecked_transaction()?;
+            let mut deleted = 0;
+            {
+                let mut statement = transaction.prepare(
+                    "DELETE FROM session_event
+                     WHERE event_id = ?1 AND timestamp < ?2
+                       AND NOT EXISTS (
+                           SELECT 1 FROM session s
+                           WHERE s.id = session_event.session_id AND s.active_run_id IS NOT NULL
+                       )",
+                )?;
+                for event in &events {
+                    deleted += statement.execute(params![event.event_id, cutoff_owned])?;
+                }
+            }
+            transaction.commit()?;
+            Ok(deleted)
+        })?;
+
+        Ok(CleanupReport {
+            matched: events.len(),
+            archived: if archive_dir.is_some() {
+                events.len()
+            } else {
+                0
+            },
+            deleted,
+            files: archived,
+        })
     }
 }

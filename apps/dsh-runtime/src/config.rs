@@ -84,6 +84,12 @@ pub struct Config {
     pub approval_timeout: Duration,
     /// 审批超时动作。
     pub approval_on_timeout: TimeoutAction,
+    /// 事件保留天数；`0` 表示不清理。
+    pub event_retention_days: u64,
+    /// 清理前是否先归档（默认 `true`）。
+    pub event_archive_before_clean: bool,
+    /// 事件归档目录（默认 `<db 所在目录>/archive`）。
+    pub event_archive_dir: PathBuf,
 }
 
 /// 命令行覆盖项，优先级高于同名环境变量。
@@ -202,6 +208,28 @@ impl Config {
                 format!("unsupported DSH_APPROVAL_ON_TIMEOUT: {value} (expected allow or deny)")
             })?,
         };
+        let event_retention_days = parse_u64("DSH_EVENT_RETENTION_DAYS", 0)?;
+        let event_archive_before_clean = match optional_env("DSH_EVENT_ARCHIVE_BEFORE_CLEAN") {
+            None => true,
+            Some(value) => match value.to_ascii_lowercase().as_str() {
+                "1" | "true" | "yes" | "on" => true,
+                "0" | "false" | "no" | "off" => false,
+                other => {
+                    return Err(format!(
+                        "DSH_EVENT_ARCHIVE_BEFORE_CLEAN must be a boolean: {other}"
+                    ));
+                }
+            },
+        };
+        let event_archive_dir = optional_env("DSH_EVENT_ARCHIVE_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                db_path
+                    .parent()
+                    .filter(|parent| !parent.as_os_str().is_empty())
+                    .unwrap_or_else(|| std::path::Path::new("."))
+                    .join("archive")
+            });
         Ok(Self {
             bind_addr,
             model,
@@ -236,6 +264,9 @@ impl Config {
             tool_policy,
             approval_timeout: Duration::from_secs(approval_timeout_s),
             approval_on_timeout,
+            event_retention_days,
+            event_archive_before_clean,
+            event_archive_dir,
         })
     }
 

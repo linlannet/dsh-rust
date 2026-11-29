@@ -358,6 +358,13 @@ runner 在重复调用检查后、工具查找前增加分支：`call.name == as
 - 策略配置：`DSH_EVENT_RETENTION_DAYS`（保留天数）、`DSH_EVENT_ARCHIVE_BEFORE_CLEAN`（清理前是否归档）、归档目标路径 `DSH_EVENT_ARCHIVE_DIR`。
 - 后台任务（tokio interval）：扫描超过保留期的 `session_event`，归档则写入 `<archive_dir>/<tenant>/<date>.jsonl` 后删除原行；不归档则直接删除。
 - 归档不影响在途 run（只处理已结束 run 的事件）；归档文件可读回用于审计。
+
+**实现备注（P11，已落地）**
+
+- `EventMaintenance` trait 由 SQLite 与内存后端实现；SQLite 用 `NOT EXISTS(active_run_id IS NOT NULL)` 双重校验（扫描时 + 删除前），避免在途 run 事件被删。
+- 归档文件按 `<archive_dir>/<tenant>/<YYYY-MM-DD>.jsonl` 追加写；归档失败直接返回错误且**不删除**，后台任务只告警并等待下一轮重试。
+- 后台任务使用 `spawn_blocking` 隔离文件与数据库 IO，`interval` 每小时执行一次；`DSH_EVENT_RETENTION_DAYS=0` 关闭。
+- `DSH_EVENT_ARCHIVE_BEFORE_CLEAN=false` 时只删不归档；非法布尔值启动失败。
 - 清理失败不阻断服务（告警 + 下次重试）。
 
 ### 7.2 会话导出/审计
@@ -365,6 +372,12 @@ runner 在重复调用检查后、工具查找前增加分支：`call.name == as
 - `GET /api/sessions/{id}/export?format=jsonl`：导出该会话全部事件为 JSONL（流式下载）。
 - 审计视图：`GET /api/audit/sessions`（只读分页，按时间/租户过滤），字段同 `SessionSummary` + `event_count`。
 - 导出/审计均受鉴权与租户隔离约束。
+
+**实现备注（P11，已落地）**
+
+- 导出复用 `AgentService::session_events`（跨租户 → 404），支持 `format=jsonl|text`，`limit` 默认 10000、上限 100000；响应带 `Content-Disposition` 附件名。
+- 审计 `GET /api/audit/sessions` 返回 `{items,total,limit,offset}`；`limit` 默认 50、上限 500；`items` 含 `sessionId/agentId/title/messageCount/eventCount/activeRunId/tenant/createdAt/updatedAt`。
+- 范围过滤基于 `updated_at` 的 `from/to`（RFC3339 含端点），时间列文本可直接比较。
 
 ## 八、可插拔存储后端
 

@@ -1,6 +1,6 @@
 # DeepSeek Harness Rust v0.2.3 任务清单：桌面接入 + 能力补全
 
-> 依赖：0.2.2 ｜ 覆盖：`spec.md` §2–§8（验收 A1–A23）｜ 状态：P1–P10 已完成，其余待办
+> 依赖：0.2.2 ｜ 覆盖：`spec.md` §2–§8（验收 A1–A23）｜ 状态：P1–P11 已完成，其余待办
 >
 > **范围声明**：本版吸收原 0.2.4 与「后续」的全部已知范围——审批矩阵、人工介入、完整鉴权、多租户、事件治理、可插拔存储、插件安全、宿主多实例/热重载、会话导出审计、插件事件流扩展、契约冻结 1.0.0。不再保留独立的 0.2.4 / 后续版本。
 >
@@ -20,7 +20,7 @@
 | P8 | 人工介入（question 事件/回答端点） | A14 通过 | 已完成 |
 | P9 | 完整鉴权（多 key/Bearer/白名单） | A15 通过 | 已完成 |
 | P10 | 多租户（tenant 提取/行级隔离） | A16 通过 | 已完成 |
-| P11 | 事件归档/清理 + 会话导出/审计 | A17/A18 通过 | 待办 |
+| P11 | 事件归档/清理 + 会话导出/审计 | A17/A18 通过 | 已完成 |
 | P12 | 可插拔存储后端 | A19 通过 | 待办 |
 | P13 | 插件安全（签名/沙箱/权限声明） | A20 通过 | 待办 |
 | P14 | 宿主多实例/容器隔离 + 热重载细粒度 | A21 通过 | 待办 |
@@ -143,10 +143,12 @@
 
 ## P11 事件归档/清理 + 会话导出/审计
 
-- [ ] 配置：`DSH_EVENT_RETENTION_DAYS`、`DSH_EVENT_ARCHIVE_BEFORE_CLEAN`、`DSH_EVENT_ARCHIVE_DIR`；验收：非法值启动报错
-- [ ] 后台任务（tokio interval）：扫描超期已结束 run 的事件 → 归档写 `<archive_dir>/<tenant>/<date>.jsonl` → 删除原行；不归档则直接删；验收：集成测试构造旧事件断言清理后 DB 行数下降、归档文件可读
-- [ ] 归档不影响在途 run；清理失败告警 + 重试不阻断服务；验收
-- [ ] `GET /api/sessions/{id}/export?format=jsonl` 流式导出；`GET /api/audit/sessions` 只读分页（时间/租户过滤）；验收：导出内容与回放一致，审计受鉴权+租户约束
+> **已完成。** `EventMaintenance` 支持 SQLite/内存；后台每小时执行，归档失败不删除。导出/审计端点见 `crates/dsh-http/src/audit.rs`。
+
+- [x] 配置：`DSH_EVENT_RETENTION_DAYS`、`DSH_EVENT_ARCHIVE_BEFORE_CLEAN`、`DSH_EVENT_ARCHIVE_DIR`；验收：非法值启动报错
+- [x] 后台任务（tokio interval）：扫描超期已结束 run 的事件 → 归档写 `<archive_dir>/<tenant>/<date>.jsonl` → 删除原行；不归档则直接删；验收：集成测试构造旧事件断言清理后 DB 行数下降、归档文件可读
+- [x] 归档不影响在途 run；清理失败告警 + 重试不阻断服务；验收
+- [x] `GET /api/sessions/{id}/export?format=jsonl` 流式导出；`GET /api/audit/sessions` 只读分页（时间/租户过滤）；验收：导出内容与回放一致，审计受鉴权+租户约束
 
 ## P12 可插拔存储后端
 

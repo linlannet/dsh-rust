@@ -20,6 +20,26 @@ pub trait SessionRepository: Send + Sync {
     ///
     /// 不存在返回 `Ok(None)`；存在但历史数据无租户列时返回 `default`。
     fn owner(&self, id: &SessionId) -> Result<Option<TenantId>, Error>;
+
+    /// 审计视图：按 `updated_at` 范围分页读取，按更新时间倒序。
+    ///
+    /// `from`/`to` 为 RFC3339 边界（含端点），`None` 表示不限。
+    fn list_page(
+        &self,
+        tenant: &TenantId,
+        from: Option<&str>,
+        to: Option<&str>,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<Session>, Error>;
+
+    /// 审计视图总数（与 [`SessionRepository::list_page`] 同条件）。
+    fn count(
+        &self,
+        tenant: &TenantId,
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<usize, Error>;
 }
 
 /// 会话事件日志端口（只追加）。

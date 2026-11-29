@@ -243,6 +243,129 @@ impl SessionRepository for SqliteSessionRepository {
             }))),
         }
     }
+
+    fn list_page(
+        &self,
+        tenant: &TenantId,
+        from: Option<&str>,
+        to: Option<&str>,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<Session>, Error> {
+        let tenant_value = tenant.as_str().to_owned();
+        let from_value = from.map(str::to_owned);
+        let to_value = to.map(str::to_owned);
+        let raw = self.store.with_connection(|connection| {
+            let mut heads = connection.prepare(
+                "SELECT id, title, active_run_id, tenant, created_at, updated_at
+                 FROM session
+                 WHERE COALESCE(tenant, 'default') = ?1
+                   AND (?2 IS NULL OR updated_at >= ?2)
+                   AND (?3 IS NULL OR updated_at <= ?3)
+                 ORDER BY updated_at DESC
+                 LIMIT ?4 OFFSET ?5",
+            )?;
+            let rows = heads
+                .query_map(
+                    params![
+                        tenant_value,
+                        from_value,
+                        to_value,
+                        limit as i64,
+                        offset as i64
+                    ],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, Option<String>>(1)?,
+                            row.get::<_, Option<String>>(2)?,
+                            row.get::<_, Option<String>>(3)?,
+                            row.get::<_, String>(4)?,
+                            row.get::<_, String>(5)?,
+                        ))
+                    },
+                )?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+
+            let mut message_statement = connection.prepare(
+                "SELECT role, content FROM session_message WHERE session_id = ?1 ORDER BY ordinal",
+            )?;
+            let mut out = Vec::with_capacity(rows.len());
+            for (id_raw, title, active_run_raw, tenant_raw, created_at, updated_at) in rows {
+                let messages = message_statement
+                    .query_map([id_raw.as_str()], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                out.push((
+                    id_raw,
+                    title,
+                    active_run_raw,
+                    tenant_raw,
+                    created_at,
+                    updated_at,
+                    messages,
+                ));
+            }
+            Ok(out)
+        })?;
+
+        raw.into_iter()
+            .map(
+                |(
+                    id_raw,
+                    title,
+                    active_run_raw,
+                    tenant_raw,
+                    created_at,
+                    updated_at,
+                    raw_messages,
+                )| {
+                    let session_id = SessionId::parse(id_raw).map_err(|error| {
+                        Error::new(
+                            ErrorCode::StorageUnavailable,
+                            format!("会话 id 非法: {error}"),
+                        )
+                    })?;
+                    let messages = raw_messages
+                        .iter()
+                        .map(|(role, content)| decode_message(role, content))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    Ok(Session {
+                        id: session_id,
+                        title,
+                        messages,
+                        active_run: parse_active_run(active_run_raw)?,
+                        created_at,
+                        updated_at,
+                        tenant: parse_tenant(tenant_raw)?,
+                    })
+                },
+            )
+            .collect()
+    }
+
+    fn count(
+        &self,
+        tenant: &TenantId,
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<usize, Error> {
+        let tenant_value = tenant.as_str().to_owned();
+        let from_value = from.map(str::to_owned);
+        let to_value = to.map(str::to_owned);
+        let count: i64 = self.store.with_connection(|connection| {
+            connection.query_row(
+                "SELECT COUNT(*) FROM session
+                 WHERE COALESCE(tenant, 'default') = ?1
+                   AND (?2 IS NULL OR updated_at >= ?2)
+                   AND (?3 IS NULL OR updated_at <= ?3)",
+                params![tenant_value, from_value, to_value],
+                |row| row.get(0),
+            )
+        })?;
+        Ok(count as usize)
+    }
 }
 
 /// 解析可选的 `active_run_id` 列。

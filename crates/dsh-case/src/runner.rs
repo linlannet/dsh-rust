@@ -732,6 +732,60 @@ impl AgentService {
         block_on_store(move || log.list_after(&target, after_seq, limit, &tenant_owned)).await
     }
 
+    /// 审计视图：按更新时间范围分页读取会话（只读）。
+    pub async fn audit_sessions(
+        &self,
+        tenant: Option<&TenantId>,
+        from: Option<&str>,
+        to: Option<&str>,
+        limit: usize,
+        offset: usize,
+    ) -> Result<(Vec<(Session, u64)>, usize), Error> {
+        let sessions = Arc::clone(&self.sessions);
+        let tenant_owned = tenant.cloned().unwrap_or_else(default_tenant);
+        let from_owned = from.map(str::to_owned);
+        let to_owned = to.map(str::to_owned);
+        let (rows, total) = {
+            let sessions_for_count = Arc::clone(&sessions);
+            let tenant_for_count = tenant_owned.clone();
+            let from_for_count = from_owned.clone();
+            let to_for_count = to_owned.clone();
+            let rows = block_on_store({
+                let tenant_owned = tenant_owned.clone();
+                move || {
+                    sessions.list_page(
+                        &tenant_owned,
+                        from_owned.as_deref(),
+                        to_owned.as_deref(),
+                        limit,
+                        offset,
+                    )
+                }
+            })
+            .await?;
+            let total = block_on_store(move || {
+                sessions_for_count.count(
+                    &tenant_for_count,
+                    from_for_count.as_deref(),
+                    to_for_count.as_deref(),
+                )
+            })
+            .await?;
+            (rows, total)
+        };
+        // 事件数用于审计摘要；按租户读取，跨租户不可见。
+        let mut items = Vec::with_capacity(rows.len());
+        for session in rows {
+            let log = Arc::clone(&self.events);
+            let session_id = session.id.clone();
+            let tenant_for_events = tenant_owned.clone();
+            let event_count =
+                block_on_store(move || log.last_seq(&session_id, &tenant_for_events)).await?;
+            items.push((session, event_count));
+        }
+        Ok((items, total))
+    }
+
     /// 读取会话；不存在的会话返回 `None`。
     async fn load_session(
         &self,

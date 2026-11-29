@@ -1,5 +1,6 @@
 //! HTTP 与 SSE 接入层。
 
+pub mod audit;
 pub mod auth;
 pub mod compat;
 pub mod cors;
@@ -21,6 +22,10 @@ pub mod routes {
     pub const AGENT_CANCEL: &str = "/api/agent/cancel";
     /// 会话事件回放。
     pub const SESSIONS_EVENTS: &str = "/api/sessions/{session_id}/events";
+    /// 会话事件导出（JSONL / 文本）。
+    pub const SESSION_EXPORT: &str = "/api/sessions/{session_id}/export";
+    /// 只读审计视图（会话分页）。
+    pub const AUDIT_SESSIONS: &str = "/api/audit/sessions";
     /// 桌面端：有效配置（readHealth 轮询目标）。
     pub const CONFIG_EFFECTIVE: &str = "/api/harness/config/effective";
     /// 桌面端：会话列表。

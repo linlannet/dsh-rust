@@ -152,6 +152,14 @@ pub fn build_router(state: AppState) -> Router {
         .route(crate::routes::AGENT_STREAM, post(stream))
         .route(crate::routes::AGENT_CANCEL, post(cancel))
         .route(crate::routes::SESSIONS_EVENTS, get(session_events))
+        .route(
+            crate::routes::SESSION_EXPORT,
+            get(crate::audit::export_session),
+        )
+        .route(
+            crate::routes::AUDIT_SESSIONS,
+            get(crate::audit::audit_sessions),
+        )
         .route(crate::routes::PLUGIN_INSTALL, post(plugin_install))
         .route(crate::routes::PLUGIN_LIST, get(compat::plugin::list))
         .route(crate::routes::PLUGIN_DEACTIVATE, post(plugin_deactivate))

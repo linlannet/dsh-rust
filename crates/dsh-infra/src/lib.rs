@@ -12,7 +12,10 @@ pub mod tools;
 pub use memory::{InMemoryRunEventLog, InMemorySessionEventLog, InMemorySessionRepository};
 pub use model::{FakeModel, FakeScript};
 pub use sandbox::ReadFileSandbox;
-pub use store::{SqliteEventLog, SqliteSessionRepository, SqliteStore};
+pub use store::{
+    ArchivedEvent, CleanupReport, EventMaintenance, SqliteEventLog, SqliteSessionRepository,
+    SqliteStore, cutoff_rfc3339, default_archive_dir,
+};
 pub use tools::{AskUserQuestionTool, ClockTool, EchoTool, ReadFileTool};
 
 #[cfg(feature = "deepseek")]

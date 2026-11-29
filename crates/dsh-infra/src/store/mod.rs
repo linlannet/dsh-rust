@@ -12,10 +12,15 @@ use dsh_types::{Error, ErrorCode};
 use rusqlite::Connection;
 
 mod event_log;
+pub mod maintenance;
 mod migration;
 mod session;
 
 pub use event_log::SqliteEventLog;
+pub use maintenance::{
+    ArchivedEvent, CleanupReport, EventMaintenance, cutoff_rfc3339, default_archive_dir,
+    write_archive,
+};
 pub use session::SqliteSessionRepository;
 
 /// 事件标识去重计数器，避免同纳秒内重复。
@@ -104,7 +109,7 @@ mod tests {
     use std::sync::Arc;
 
     use dsh_domain::{ChatMessage, EventLog, Role, Session, SessionRepository};
-    use dsh_types::{SessionEvent, SessionId, event_type};
+    use dsh_types::{RunId, SessionEvent, SessionId, event_type};
     use rusqlite::params;
 
     use super::*;
@@ -521,5 +526,85 @@ mod tests {
             .expect("load")
             .expect("present");
         assert_eq!(reloaded.messages.len(), 2, "失败事务不得留下脏数据");
+    }
+
+    #[test]
+    fn archive_and_cleanup_only_removes_old_ended_events() {
+        let db = TempDb::new("event-cleanup");
+        let store = db.store();
+        let repository = SqliteSessionRepository::new(Arc::clone(&store));
+        let log = SqliteEventLog::new(Arc::clone(&store));
+        let id = session_id("sess-cleanup");
+        let mut session = Session::new(id.clone()).with_tenant(Some(tenant()));
+        repository.save(&session).expect("save ended session");
+
+        // 先追加旧事件，再追加新事件；seq 连续。
+        log.append(
+            SessionEvent::pending(id.clone(), event_type::RUN_STARTED, "2020-01-01T00:00:00Z"),
+            &tenant(),
+        )
+        .expect("old event");
+        log.append(
+            SessionEvent::pending(
+                id.clone(),
+                event_type::RUN_COMPLETED,
+                "2030-01-01T00:00:00Z",
+            ),
+            &tenant(),
+        )
+        .expect("new event");
+
+        let archive = std::env::temp_dir().join(format!("dsh-archive-{}", next_event_id()));
+        let report = log
+            .archive_and_cleanup("2025-01-01T00:00:00Z", Some(&archive))
+            .expect("cleanup");
+        assert_eq!(report.matched, 1);
+        assert_eq!(report.archived, 1);
+        assert_eq!(report.deleted, 1);
+        assert_eq!(report.files, 1);
+
+        let remaining = log.list_after(&id, 0, 10, &tenant()).expect("list");
+        assert_eq!(remaining.len(), 1, "只保留新事件");
+        assert_eq!(remaining[0].timestamp, "2030-01-01T00:00:00Z");
+        let archived = std::fs::read_dir(archive.join("default")).expect("archive dir");
+        assert_eq!(archived.count(), 1);
+        let _ = std::fs::remove_dir_all(&archive);
+
+        // 在途会话不得清理。
+        session.active_run = Some(RunId::parse("run-active").expect("run id"));
+        repository.save(&session).expect("save active session");
+        let report = log
+            .archive_and_cleanup("2031-01-01T00:00:00Z", None)
+            .expect("cleanup active");
+        assert_eq!(report.matched, 0, "在途 run 的事件不得清理");
+        assert_eq!(
+            log.list_after(&id, 0, 10, &tenant()).expect("list").len(),
+            1
+        );
+    }
+
+    #[test]
+    fn archive_and_cleanup_without_archive_dir_deletes_only() {
+        let db = TempDb::new("event-cleanup-no-archive");
+        let log = SqliteEventLog::new(db.store());
+        let id = session_id("sess-no-archive");
+        log.append(
+            SessionEvent::pending(id.clone(), event_type::RUN_STARTED, "2020-01-01T00:00:00Z"),
+            &tenant(),
+        )
+        .expect("append");
+
+        let report = log
+            .archive_and_cleanup("2025-01-01T00:00:00Z", None)
+            .expect("cleanup");
+        assert_eq!(report.matched, 1);
+        assert_eq!(report.archived, 0);
+        assert_eq!(report.deleted, 1);
+        assert_eq!(report.files, 0);
+        assert!(
+            log.list_after(&id, 0, 10, &tenant())
+                .expect("list")
+                .is_empty()
+        );
     }
 }

@@ -26,6 +26,13 @@ use dsh_types::CONTRACT_VERSION;
 /// 关闭时等待宿主退出的宽限期。
 const PLUGIN_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
+/// 存储装配结果：会话仓库、事件日志与可选的事件治理能力。
+type StorageParts = (
+    Arc<dyn SessionRepository>,
+    Arc<dyn EventLog>,
+    Option<Arc<dyn dsh_infra::EventMaintenance>>,
+);
+
 /// 同步入口：先解析 CLI（`--version`/`--help` 立即退出、不建运行时），
 /// 再用 `--bind`/`--api-key`/`--data-dir` 覆盖环境变量，最后启动异步运行时。
 fn main() {
@@ -98,23 +105,28 @@ async fn run(overrides: cli::Overrides) -> Result<(), String> {
     registry.register(Arc::new(ReadFileTool::new(sandbox)) as Arc<dyn Tool>);
     let tools = Arc::new(registry);
 
-    let (sessions, events): (Arc<dyn SessionRepository>, Arc<dyn EventLog>) =
-        match config.store_kind {
-            StoreKind::Sqlite => {
-                // 打开即建目录并执行迁移，失败直接以非零码退出
-                let store = Arc::new(SqliteStore::open(&config.db_path).map_err(|error| {
-                    format!("打开数据库 {} 失败：{error}", config.db_path.display())
-                })?);
-                (
-                    Arc::new(SqliteSessionRepository::new(Arc::clone(&store))),
-                    Arc::new(SqliteEventLog::new(store)),
-                )
-            }
-            StoreKind::Memory => (
+    let (sessions, events, maintenance): StorageParts = match config.store_kind {
+        StoreKind::Sqlite => {
+            // 打开即建目录并执行迁移，失败直接以非零码退出
+            let store = Arc::new(SqliteStore::open(&config.db_path).map_err(|error| {
+                format!("打开数据库 {} 失败：{error}", config.db_path.display())
+            })?);
+            let log = Arc::new(SqliteEventLog::new(Arc::clone(&store)));
+            (
+                Arc::new(SqliteSessionRepository::new(store)),
+                log.clone() as Arc<dyn EventLog>,
+                Some(log as Arc<dyn dsh_infra::EventMaintenance>),
+            )
+        }
+        StoreKind::Memory => {
+            let log = Arc::new(InMemorySessionEventLog::default());
+            (
                 Arc::new(InMemorySessionRepository::default()),
-                Arc::new(InMemorySessionEventLog::default()),
-            ),
-        };
+                log.clone() as Arc<dyn EventLog>,
+                Some(log as Arc<dyn dsh_infra::EventMaintenance>),
+            )
+        }
+    };
 
     // 插件宿主（可选）：启动失败只告警，服务继续以内置工具运行。
     let plugins = start_plugin_host(&config, Arc::clone(&tools)).await;
@@ -187,6 +199,9 @@ async fn run(overrides: cli::Overrides) -> Result<(), String> {
         compat_strict = config.compat_strict,
         tool_policy_rules = policy.snapshot().rules.len(),
         approval_timeout_s = config.approval_timeout.as_secs(),
+        event_retention_days = config.event_retention_days,
+        event_archive_before_clean = config.event_archive_before_clean,
+        event_archive_dir = %config.event_archive_dir.display(),
         contract = CONTRACT_VERSION,
         version = env!("CARGO_PKG_VERSION"),
         "dsh-runtime starting"
@@ -200,6 +215,13 @@ async fn run(overrides: cli::Overrides) -> Result<(), String> {
         .local_addr()
         .map_err(|error| format!("获取监听地址失败：{error}"))?;
     emit_ready(local_addr)?;
+
+    spawn_event_maintenance(
+        maintenance,
+        config.event_retention_days,
+        config.event_archive_before_clean,
+        config.event_archive_dir.clone(),
+    );
 
     let shutdown_service = Arc::clone(&service);
     let shutdown_host = plugins.as_ref().map(|(host, _)| Arc::clone(host));
@@ -247,6 +269,56 @@ async fn run(overrides: cli::Overrides) -> Result<(), String> {
         .await
         .map_err(|error| format!("服务运行失败：{error}"))?;
     Ok(())
+}
+
+/// 周期事件治理：启动后立即执行一次，之后每小时执行。
+///
+/// `retention_days = 0` 表示关闭（不删除、不归档）。归档失败只告警，不删除任何事件。
+fn spawn_event_maintenance(
+    maintenance: Option<Arc<dyn dsh_infra::EventMaintenance>>,
+    retention_days: u64,
+    archive_before_clean: bool,
+    archive_dir: std::path::PathBuf,
+) {
+    if retention_days == 0 {
+        return;
+    }
+    let Some(maintenance) = maintenance else {
+        return;
+    };
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_secs(3_600));
+        loop {
+            ticker.tick().await;
+            let cutoff = dsh_infra::cutoff_rfc3339(retention_days);
+            let dir = archive_dir.clone();
+            let worker = Arc::clone(&maintenance);
+            let result = tokio::task::spawn_blocking(move || {
+                let archive = if archive_before_clean {
+                    Some(dir.as_path())
+                } else {
+                    None
+                };
+                worker.archive_and_cleanup(&cutoff, archive)
+            })
+            .await;
+            match result {
+                Ok(Ok(report)) => {
+                    if report.matched > 0 {
+                        tracing::info!(
+                            matched = report.matched,
+                            archived = report.archived,
+                            deleted = report.deleted,
+                            files = report.files,
+                            "event archive/cleanup completed"
+                        );
+                    }
+                }
+                Ok(Err(error)) => tracing::warn!("event archive/cleanup failed: {error}"),
+                Err(error) => tracing::warn!("event archive/cleanup task failed: {error}"),
+            }
+        }
+    });
 }
 
 /// 向 stdout 输出单行就绪信号（sidecar 契约）。
