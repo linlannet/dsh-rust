@@ -15,6 +15,7 @@ use tokio::task::JoinHandle;
 
 use crate::client::PluginHostClient;
 use crate::prompts::PromptSet;
+use crate::security::{Permissions, load_manifest, verify_manifest};
 use crate::tool::PluginTool;
 use crate::transport::HostConfig;
 
@@ -79,6 +80,12 @@ pub struct PluginHostConfig {
     pub lifecycle_timeout: Duration,
     /// 单宿主在途调用上限。
     pub max_in_flight: usize,
+    /// 是否要求清单签名（无清单/无签名直接拒绝安装）。
+    pub require_signature: bool,
+    /// 清单验签共享密钥（`DSH_PLUGIN_VERIFY_KEYS`，逗号分隔）。
+    pub verify_keys: Vec<String>,
+    /// 是否强制权限声明；关闭时保持 0.2.2 的不限制行为。
+    pub enforce_permissions: bool,
 }
 
 impl Default for PluginHostConfig {
@@ -88,6 +95,9 @@ impl Default for PluginHostConfig {
             tool_timeout: Duration::from_secs(30),
             lifecycle_timeout: Duration::from_secs(10),
             max_in_flight: DEFAULT_MAX_IN_FLIGHT,
+            require_signature: false,
+            verify_keys: Vec::new(),
+            enforce_permissions: false,
         }
     }
 }
@@ -98,6 +108,7 @@ struct PluginMeta {
     state: PluginState,
     version: String,
     tools: Vec<String>,
+    permissions: Permissions,
 }
 
 /// 插件宿主服务：生命周期、工具注册、提示词汇集。
@@ -176,6 +187,61 @@ impl PluginHostService {
         }
         validate_source_path(&self.config.plugin_root, &request.source_path)?;
 
+        // P13：清单加载、验签与权限提取；拒绝时记 failed 且不触达宿主。
+        let manifest = match load_manifest(&request.source_path) {
+            Ok(manifest) => manifest,
+            Err(error) => {
+                self.mark_failed_with_version(&request.plugin_id, &request.plugin_version);
+                return Err(error);
+            }
+        };
+        if self.config.require_signature && manifest.is_none() {
+            self.mark_failed_with_version(&request.plugin_id, &request.plugin_version);
+            return Err(Error::new(
+                ErrorCode::InvalidRequest,
+                "plugin manifest required when signature verification is enabled",
+            ));
+        }
+        if let Some(manifest) = &manifest {
+            if manifest.signature.is_some() || self.config.require_signature {
+                if let Err(error) = verify_manifest(manifest, &self.config.verify_keys) {
+                    tracing::warn!(
+                        target: "dsh_plugin_host",
+                        audit = true,
+                        plugin = %request.plugin_id,
+                        "plugin signature rejected: {error}"
+                    );
+                    self.mark_failed_with_version(&request.plugin_id, &request.plugin_version);
+                    return Err(error);
+                }
+            }
+            if let Some(declared) = &manifest.plugin_id {
+                if declared != request.plugin_id.as_str() {
+                    self.mark_failed_with_version(&request.plugin_id, &request.plugin_version);
+                    return Err(Error::new(
+                        ErrorCode::InvalidRequest,
+                        "plugin manifest pluginId does not match install request",
+                    ));
+                }
+            }
+            if let Some(declared) = &manifest.plugin_version {
+                if declared != &request.plugin_version {
+                    self.mark_failed_with_version(&request.plugin_id, &request.plugin_version);
+                    return Err(Error::new(
+                        ErrorCode::InvalidRequest,
+                        "plugin manifest pluginVersion does not match install request",
+                    ));
+                }
+            }
+        }
+        let permissions = if self.config.enforce_permissions {
+            manifest
+                .map(|manifest| manifest.permissions)
+                .unwrap_or_default()
+        } else {
+            Permissions::unrestricted()
+        };
+
         // 重装前清理旧工具与提示词。
         self.unregister_tools(&request.plugin_id);
         self.prompts.remove_plugin(&request.plugin_id);
@@ -198,6 +264,7 @@ impl PluginHostService {
                         state: PluginState::Installed,
                         version: request.plugin_version.clone(),
                         tools: Vec::new(),
+                        permissions: permissions.clone(),
                     },
                 );
                 Ok(self.status(&request.plugin_id).expect("installed plugin"))
@@ -209,6 +276,7 @@ impl PluginHostService {
                         state: PluginState::Failed,
                         version: request.plugin_version.clone(),
                         tools: Vec::new(),
+                        permissions: permissions.clone(),
                     },
                 );
                 Err(error)
@@ -350,14 +418,31 @@ impl PluginHostService {
                 )
             })?;
         self.unregister_tools(plugin_id);
+        let permissions = self
+            .get_meta(plugin_id)
+            .map(|meta| meta.permissions)
+            .unwrap_or_else(Permissions::unrestricted);
         let mut registered = Vec::new();
         for raw in tools {
+            if let Some(raw_name) = raw.get("name").and_then(|value| value.as_str()) {
+                if !permissions.allows_tool(raw_name) {
+                    tracing::warn!(
+                        target: "dsh_plugin_host",
+                        audit = true,
+                        plugin = %plugin_id,
+                        tool = %raw_name,
+                        "plugin tool denied by manifest permissions"
+                    );
+                    continue;
+                }
+            }
             let Some(tool) = PluginTool::from_host_tool(
                 self.client.clone(),
                 plugin_id.clone(),
                 raw,
                 self.config.tool_timeout,
                 self.semaphore.clone(),
+                permissions.clone(),
             ) else {
                 continue;
             };
@@ -553,6 +638,7 @@ impl PluginHostService {
                 state: PluginState::Installed,
                 version: String::new(),
                 tools: Vec::new(),
+                permissions: Permissions::unrestricted(),
             });
         meta.tools = tools;
     }
@@ -572,6 +658,11 @@ impl PluginHostService {
                 state,
                 version: version.clone(),
                 tools: Vec::new(),
+                permissions: if self.config.enforce_permissions {
+                    Permissions::default()
+                } else {
+                    Permissions::unrestricted()
+                },
             });
         meta.state = state;
         meta.version = version;
@@ -579,6 +670,19 @@ impl PluginHostService {
 
     fn mark_failed(&self, plugin_id: &PluginId) {
         self.update_state(plugin_id, PluginState::Failed);
+    }
+
+    /// 安装前拒绝时记录版本与失败态（尚无权限声明，取最小权限）。
+    fn mark_failed_with_version(&self, plugin_id: &PluginId, version: &str) {
+        self.set_meta(
+            plugin_id,
+            PluginMeta {
+                state: PluginState::Failed,
+                version: version.to_owned(),
+                tools: Vec::new(),
+                permissions: Permissions::default(),
+            },
+        );
     }
 
     fn unregister_tools(&self, plugin_id: &PluginId) {

@@ -174,6 +174,8 @@ async fn run(overrides: cli::Overrides) -> Result<(), String> {
         plugin_host = config.plugin_host_label(),
         plugin_root = %config.plugin_root.display(),
         plugins = plugin_count,
+        plugin_require_signature = config.plugin_require_signature,
+        plugin_enforce_permissions = config.plugin_enforce_permissions,
         api_key_set = auth_enabled,
         api_key_count = auth_key_count,
         default_tenant = %config.default_tenant,
@@ -358,6 +360,9 @@ async fn start_plugin_host(
     let plugin_config = PluginHostConfig {
         plugin_root: config.plugin_root.clone(),
         tool_timeout: config.plugin_tool_timeout,
+        require_signature: config.plugin_require_signature,
+        verify_keys: config.plugin_verify_keys.clone(),
+        enforce_permissions: config.plugin_enforce_permissions,
         ..Default::default()
     };
     let service =

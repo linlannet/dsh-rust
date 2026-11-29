@@ -57,6 +57,12 @@ pub struct Config {
     pub plugin_host_start_timeout: Duration,
     /// 插件管理端点 token；`None` 时仅允许回环访问。
     pub plugin_admin_token: Option<String>,
+    /// 是否要求插件清单签名。
+    pub plugin_require_signature: bool,
+    /// 插件清单验签共享密钥。
+    pub plugin_verify_keys: Vec<String>,
+    /// 是否强制插件权限声明。
+    pub plugin_enforce_permissions: bool,
     /// 本机 API 密钥；`Some` 时启用 `X-API-Key`/`Bearer` 鉴权（桌面 sidecar 注入）。
     pub api_key: Option<String>,
     /// 多 API Key（逗号分隔 `key[:tenant]`）；与 `api_key` 合并启用多租户鉴权。
@@ -219,6 +225,19 @@ impl Config {
                     .unwrap_or_else(|| std::path::Path::new("."))
                     .join("archive")
             });
+        let plugin_require_signature = parse_bool("DSH_PLUGIN_REQUIRE_SIGNATURE");
+        let plugin_verify_keys: Vec<String> = env_or("DSH_PLUGIN_VERIFY_KEYS", "")
+            .split(',')
+            .map(str::trim)
+            .filter(|key| !key.is_empty())
+            .map(str::to_owned)
+            .collect();
+        if plugin_require_signature && plugin_verify_keys.is_empty() {
+            return Err(
+                "DSH_PLUGIN_REQUIRE_SIGNATURE=1 requires DSH_PLUGIN_VERIFY_KEYS".to_owned(),
+            );
+        }
+        let plugin_enforce_permissions = parse_bool("DSH_PLUGIN_ENFORCE_PERMISSIONS");
         Ok(Self {
             bind_addr,
             model,
@@ -244,6 +263,9 @@ impl Config {
             plugin_tool_timeout: Duration::from_millis(plugin_tool_timeout_ms),
             plugin_host_start_timeout: Duration::from_millis(plugin_host_start_timeout_ms),
             plugin_admin_token: optional_env("DSH_PLUGIN_ADMIN_TOKEN"),
+            plugin_require_signature,
+            plugin_verify_keys,
+            plugin_enforce_permissions,
             api_key,
             api_keys,
             api_keys_file,

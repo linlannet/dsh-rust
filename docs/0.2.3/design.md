@@ -400,11 +400,18 @@ runner 在重复调用检查后、工具查找前增加分支：`call.name == as
 - 配置 `DSH_PLUGIN_REQUIRE_SIGNATURE=1` 时，无签名或验签失败的插件拒绝加载并记 `failed`。
 - 仅校验清单声明的内容哈希，不做 JVM 字节码级校验（边界声明同 0.2.2）。
 
-### 9.2 运行沙箱与权限声明
+**实现备注（P13，已落地）**
 
-- 插件 manifest 声明 `permissions`（允许访问的 tool 名/路径前缀/网络等）；宿主在调用前校验，越权拒绝并记审计。
-- rust 侧对文件类工具继续用 `ReadFileSandbox` 做路径白名单；插件调用的工具参数同样经过沙箱。
-- 权限声明缺失时取最小权限（仅内置工具，无文件/网络）。
+- 受「不新增第三方依赖」约束，0.2.3 的验签算法为 **HMAC-SHA256**（标准库手写实现），`DSH_PLUGIN_VERIFY_KEYS` 为共享验证密钥（逗号分隔，任一匹配即通过）；签名覆盖「去除 `signature` 字段后的紧凑 JSON」。接口保持不变，后续可在不改变清单格式的前提下替换为非对称算法（Ed25519）。
+- 清单查找：目录插件读 `<dir>/plugin.json` 或 `<dir>/manifest.json`；文件插件读 `<file>.manifest.json` 或同目录 `plugin.json`。
+- `DSH_PLUGIN_REQUIRE_SIGNATURE=1` 必须同时配置 `DSH_PLUGIN_VERIFY_KEYS`，否则启动失败；验签失败记 `failed` 且不触达宿主。
+
+### 9.2 运行沙箱与权限声明（实现备注）
+
+- 受分层约束，插件宿主不依赖 `dsh-infra`；路径沙箱在 `dsh-plugin-host::security` 内实现等价的前缀白名单（词法规范化 + `starts_with`），与 `ReadFileSandbox` 语义一致。
+- `DSH_PLUGIN_ENFORCE_PERMISSIONS=1` 时：工具名不在 `permissions.tools` 内不注册；调用参数中含 `path`/`file`/`dir`/`cwd`/`root` 等字段的字符串按 `permissions.paths` 前缀校验，越权返回 `InvalidRequest` 并记录 `audit=true` 日志。
+- 默认关闭强制模式以保持 0.2.2 兼容；缺失清单时取最小权限（tools/paths 均为空）。
+- 审计：拒绝加载、签名失败、工具/路径越权均输出 `target=dsh_plugin_host, audit=true` 的结构化日志，可直接采集。
 
 ## 十、宿主多实例与热重载
 

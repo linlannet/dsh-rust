@@ -8,6 +8,7 @@ pub mod hook;
 pub mod lifecycle;
 pub mod prompts;
 pub mod rpc;
+pub mod security;
 pub mod supervisor;
 pub mod tool;
 pub mod transport;
@@ -17,6 +18,7 @@ pub use hook::{DEFAULT_HOOK_TIMEOUT, PluginHook, map_invoke_result};
 pub use lifecycle::{InstallRequest, PluginHostConfig, PluginHostService, RuntimeType};
 pub use prompts::{PromptSegment, PromptSet};
 pub use rpc::{Incoming, MAX_FRAME_BYTES, PROTOCOL_VERSION, RpcError};
+pub use security::{Manifest, Permissions, load_manifest, sign_manifest, verify_manifest};
 pub use supervisor::{
     BackoffPolicy, DEFAULT_INITIAL_BACKOFF, DEFAULT_MAX_ATTEMPTS, DEFAULT_MAX_BACKOFF,
     DEFAULT_POLL_INTERVAL, PluginHostSupervisor,

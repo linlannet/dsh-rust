@@ -9,6 +9,7 @@ use dsh_types::{Error, ErrorCode, JsonSchema, JsonValue, PluginId, ToolDescripto
 use tokio::sync::{RwLock, Semaphore};
 
 use crate::client::PluginHostClient;
+use crate::security::Permissions;
 
 /// 工具名前缀：`plugin__{pluginId}__{toolName}`。
 pub fn prefixed_tool_name(plugin_id: &PluginId, tool_name: &str) -> String {
@@ -23,6 +24,7 @@ pub struct PluginTool {
     descriptor: ToolDescriptor,
     timeout: Duration,
     semaphore: Arc<Semaphore>,
+    permissions: Permissions,
 }
 
 impl PluginTool {
@@ -33,6 +35,7 @@ impl PluginTool {
         raw: &JsonValue,
         timeout: Duration,
         semaphore: Arc<Semaphore>,
+        permissions: Permissions,
     ) -> Option<Self> {
         let tool_name = raw.get("name").and_then(|value| value.as_str())?;
         let description = raw
@@ -61,6 +64,7 @@ impl PluginTool {
             },
             timeout,
             semaphore,
+            permissions,
         })
     }
 
@@ -92,6 +96,17 @@ impl Tool for PluginTool {
         arguments: JsonValue,
     ) -> Option<BoxFuture<'a, Result<JsonValue, Error>>> {
         Some(Box::pin(async move {
+            // P13：工具名与路径参数在进入宿主前按清单权限校验。
+            if !self.permissions.allows_tool(&self.tool_name) {
+                return Err(Error::new(
+                    ErrorCode::InvalidRequest,
+                    format!(
+                        "plugin permission denied: tool not allowed: {}",
+                        self.tool_name
+                    ),
+                ));
+            }
+            self.permissions.validate_arguments(&arguments)?;
             let permit = self.semaphore.acquire().await.map_err(|_| {
                 Error::new(
                     ErrorCode::Internal,
