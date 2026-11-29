@@ -624,7 +624,11 @@ fn deactivate_action(current: Option<PluginState>) -> LifecycleAction {
     }
 }
 
-/// 校验 `source` 规范化后必须位于 `root` 之内。
+/// 校验 `source` 必须位于 `root` 之内。
+///
+/// 判定顺序：先确认根目录存在，再尝试规范化源路径。
+/// 源路径存在时按真实路径（解引用符号链接）判定；不存在时退回词法判定，
+/// 以便把「越出白名单」与「路径不存在」区分开，避免越界请求被误报为缺失文件。
 fn validate_source_path(root: &Path, source: &Path) -> Result<(), Error> {
     let canonical_root = root.canonicalize().map_err(|_| {
         Error::new(
@@ -632,19 +636,67 @@ fn validate_source_path(root: &Path, source: &Path) -> Result<(), Error> {
             "plugin root directory does not exist",
         )
     })?;
-    let canonical_source = source.canonicalize().map_err(|_| {
-        Error::new(
+    match source.canonicalize() {
+        Ok(canonical_source) => {
+            if canonical_source.starts_with(&canonical_root) {
+                Ok(())
+            } else {
+                Err(outside_root_error())
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if absolute_path(source)?.starts_with(&absolute_path(root)?) {
+                Err(Error::new(
+                    ErrorCode::InvalidRequest,
+                    "plugin source path does not exist",
+                ))
+            } else {
+                Err(outside_root_error())
+            }
+        }
+        Err(_) => Err(Error::new(
             ErrorCode::InvalidRequest,
-            "plugin source path does not exist",
-        )
-    })?;
-    if !canonical_source.starts_with(&canonical_root) {
-        return Err(Error::new(
-            ErrorCode::InvalidRequest,
-            "plugin source path is outside plugin root",
-        ));
+            "plugin source path cannot be resolved",
+        )),
     }
-    Ok(())
+}
+
+fn outside_root_error() -> Error {
+    Error::new(
+        ErrorCode::InvalidRequest,
+        "plugin source path is outside plugin root",
+    )
+}
+
+/// 转成绝对路径并做词法规范化（不触碰文件系统，允许路径不存在）。
+fn absolute_path(path: &Path) -> Result<PathBuf, Error> {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|_| {
+                Error::new(
+                    ErrorCode::InvalidRequest,
+                    "plugin source path cannot be resolved",
+                )
+            })?
+            .join(path)
+    };
+    Ok(normalize_lexically(&absolute))
+}
+
+fn normalize_lexically(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
 }
 
 fn install_params(request: &InstallRequest) -> JsonValue {
@@ -759,10 +811,22 @@ mod tests {
         assert!(validate_source_path(&root, &inside).is_ok());
         let error = validate_source_path(&root, &outside).expect_err("outside rejected");
         assert_eq!(error.code(), ErrorCode::InvalidRequest);
+        assert_eq!(error.message(), "plugin source path is outside plugin root");
 
         let missing = root.join("missing.jar");
         let error = validate_source_path(&root, &missing).expect_err("missing rejected");
         assert_eq!(error.code(), ErrorCode::InvalidRequest);
+        assert_eq!(error.message(), "plugin source path does not exist");
+
+        // 越界且不存在：仍应报越界，避免把越权探测误报成缺失文件。
+        let missing_outside = base.join("missing-secret.jar");
+        let error = validate_source_path(&root, &missing_outside).expect_err("outside rejected");
+        assert_eq!(error.message(), "plugin source path is outside plugin root");
+
+        // 相对路径按当前目录解析后同样受白名单约束。
+        let error = validate_source_path(&root, Path::new("../secret.jar"))
+            .expect_err("relative traversal rejected");
+        assert_eq!(error.message(), "plugin source path is outside plugin root");
 
         let _ = fs::remove_dir_all(&base);
     }

@@ -282,6 +282,11 @@ Runtime                        Host
 - `dsh-runtime` 编排：注册表先建（内置工具）→ 可选启动宿主（`PluginHostService::start`）→ 启动监督器 → 用 `with_prompt_source`/`with_tool_hook` 装配 `AgentService` → `AppState::with_plugins`。**启动失败只 `warn` 并继续**（`plugin_host=start_failed`），插件工具走 `unavailable`；未配置命令时 `plugin_host=disabled`。启动日志新增 `plugin_host=`、`plugin_root=`、`plugins=`（插件数），不含 token 与宿主参数原文。关闭顺序：停监督器 → `shutdown_gracefully(5s)`（停用 → shutdown → 超时强杀）→ 在途 run 排空。
 - 测试：`supervisor.rs` 2 单测（退避序列与上限、放弃阈值）+ `tests/supervisor.rs` 2 集成（`--exit-on-call` 触发宿主退出后重启成功；指向不存在路径时连续失败后进入 `stopped`）。
 
+**修订（发布后）**
+
+- `validate_source_path` 判定顺序调整：根目录存在性 → 源路径 `canonicalize` 成功则按真实路径比对 → 失败且为 `NotFound` 时退回词法判定（`current_dir` + 组件规范化）。目的：越界但**不存在**的路径不再被误报为 "does not exist"，而是返回 "plugin source path is outside plugin root"；其余 I/O 错误返回 "plugin source path cannot be resolved"。两处均仍为 `invalid_request`，且判定发生在调用宿主之前，不改变安全边界。
+- 单测 `source_path_must_live_inside_plugin_root` 补充断言：越界、缺失、越界且缺失、相对路径 `../` 逃逸四种情形的错误信息。
+
 ### 3.6 apps/dsh-runtime
 
 - 启动顺序：配置 → 存储 → 宿主（可选）→ 注册表 → 路由。
