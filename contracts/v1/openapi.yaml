@@ -299,13 +299,14 @@ paths:
   /api/harness/questions/runtime/pending:
     get:
       operationId: questionsPending
-      description: 待回答问题列表；本版空数组，P8 接真实逻辑。
+      description: 待回答问题列表；统一信封包裹 RuntimeQuestion 数组（无待回答为 []）。
       responses:
         '200':
-          description: Empty pending questions
+          description: Pending questions
           content:
             application/json:
-              schema: { $ref: './http/desktop/envelope.schema.json' }
+              schema: { $ref: './http/desktop/questions.response.schema.json' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /api/harness/config/effective:
     get:
       operationId: harnessConfigEffective
@@ -526,6 +527,72 @@ paths:
             application/json:
               schema: { $ref: './http/desktop/envelope.schema.json' }
         '400': { $ref: '#/components/responses/InvalidRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/harness/questions/runtime/{questionId}/answer:
+    post:
+      operationId: questionAnswer
+      description: 桌面端提交问题回答（answers 为每个问题项一条），唤醒挂起的运行。
+      parameters:
+        - name: questionId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: './http/desktop/question-answer.request.schema.json' }
+      responses:
+        '200':
+          description: Question answered
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/question-answer.response.schema.json' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/harness/questions/{questionId}/answer:
+    post:
+      operationId: questionAnswerDesign
+      description: 设计文档路径的提交回答端点，与桌面实际路径共用决策逻辑。
+      parameters:
+        - name: questionId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: './http/desktop/question-answer.request.schema.json' }
+      responses:
+        '200':
+          description: Question answered
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/question-answer.response.schema.json' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/harness/questions/{questionId}/skip:
+    post:
+      operationId: questionSkip
+      description: 跳过问题；运行按跳过结果继续。
+      parameters:
+        - name: questionId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: Question skipped
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/question-answer.response.schema.json' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '401': { $ref: '#/components/responses/Unauthorized' }

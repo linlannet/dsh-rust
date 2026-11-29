@@ -204,7 +204,19 @@ pub fn build_router(state: AppState) -> Router {
             crate::routes::SETTINGS_POLICIES,
             get(get_policies).put(put_policies),
         )
-        .route(crate::routes::QUESTIONS_PENDING, get(empty_compat_list))
+        .route(
+            crate::routes::QUESTIONS_PENDING,
+            get(compat::question::pending),
+        )
+        .route(
+            crate::routes::QUESTIONS_ANSWER,
+            post(compat::question::answer),
+        )
+        .route(
+            crate::routes::QUESTIONS_ANSWER_DESIGN,
+            post(compat::question::answer),
+        )
+        .route(crate::routes::QUESTIONS_SKIP, post(compat::question::skip))
         .route(
             crate::routes::PLUGIN_ACTIVATE,
             post(compat::plugin::activate),
@@ -272,11 +284,6 @@ async fn compat_degraded(
     } else {
         compat::degraded_other_response()
     }
-}
-
-/// 空列表兼容端点：待回答问题（P8 接真实逻辑）。
-async fn empty_compat_list() -> impl IntoResponse {
-    Json(compat::envelope(Vec::<serde_json::Value>::new()))
 }
 
 /// `GET /api/harness/settings/policies`：读取当前工具策略。
@@ -570,7 +577,8 @@ impl EventSink for AgentRunSink {
             }
             RunEvent::Chunk { .. }
             | RunEvent::ToolCall { .. }
-            | RunEvent::ApprovalRequired { .. } => {}
+            | RunEvent::ApprovalRequired { .. }
+            | RunEvent::QuestionAsked { .. } => {}
         }
         self.inner.emit(event);
     }

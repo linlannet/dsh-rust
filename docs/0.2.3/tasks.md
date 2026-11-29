@@ -1,6 +1,6 @@
 # DeepSeek Harness Rust v0.2.3 任务清单：桌面接入 + 能力补全
 
-> 依赖：0.2.2 ｜ 覆盖：`spec.md` §2–§8（验收 A1–A23）｜ 状态：P1–P7 已完成，其余待办
+> 依赖：0.2.2 ｜ 覆盖：`spec.md` §2–§8（验收 A1–A23）｜ 状态：P1–P8 已完成，其余待办
 >
 > **范围声明**：本版吸收原 0.2.4 与「后续」的全部已知范围——审批矩阵、人工介入、完整鉴权、多租户、事件治理、可插拔存储、插件安全、宿主多实例/热重载、会话导出审计、插件事件流扩展、契约冻结 1.0.0。不再保留独立的 0.2.4 / 后续版本。
 >
@@ -17,7 +17,7 @@
 | P5 | 插件页 + 降级面 + API Key | A6/A7/A8 通过 | 已完成 |
 | **P6** | **Sidecar 托管契约（CLI/ready/SIGTERM/退出码/smoke）** | A10/A11/A12 通过 | **已完成** |
 | P7 | 审批与权限矩阵（策略/审批单/挂起恢复） | A13 通过 | 已完成 |
-| P8 | 人工介入（question 事件/回答端点） | A14 通过 | 待办 |
+| P8 | 人工介入（question 事件/回答端点） | A14 通过 | 已完成 |
 | P9 | 完整鉴权（多 key/Bearer/白名单） | A15 通过 | 待办 |
 | P10 | 多租户（tenant 提取/行级隔离） | A16 通过 | 待办 |
 | P11 | 事件归档/清理 + 会话导出/审计 | A17/A18 通过 | 待办 |
@@ -115,10 +115,12 @@
 
 ## P8 人工介入（提问）
 
-- [ ] `dsh-types`：新增 `Question` 类型与 `QuestionAsked` 事件；验收：契约 schema + fixtures
-- [ ] `dsh-case`：模型推理中可发起 question，run 阻塞等待（与审批共用挂起槽，区分 `approval`/`question`）；验收：单测
-- [ ] `dsh-http`：`GET /api/harness/questions/runtime/pending`、`POST /api/harness/questions/{id}/answer`、`POST /api/harness/questions/{id}/skip`；验收：集成测试「提问 → 回答 → 继续」
-- [ ] SSE 新增 `question` 事件；超时未答按策略默认值；验收：回放 fixture 通过
+> **已完成。** 详细设计见 `design.md` §六。触发方式采用桌面真实的 `ask_user_question` 工具拦截；提问与审批共用挂起槽（枚举区分）；回答/跳过均作为工具成功结果让 run 继续，超时按跳过处理。
+
+- [x] `dsh-types`：新增 `Question` 类型与 `QuestionAsked` 事件；验收：契约 schema + fixtures
+- [x] `dsh-case`：模型推理中可发起 question，run 阻塞等待（与审批共用挂起槽，区分 `approval`/`question`）；验收：单测
+- [x] `dsh-http`：`GET /api/harness/questions/runtime/pending`、`POST /api/harness/questions/{id}/answer`、`POST /api/harness/questions/{id}/skip`；验收：集成测试「提问 → 回答 → 继续」
+- [x] SSE 新增 `question` 事件；超时未答按策略默认值；验收：回放 fixture 通过
 
 ## P9 完整鉴权
 

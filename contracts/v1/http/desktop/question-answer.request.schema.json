@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.question-answer.request",
+  "title": "DesktopQuestionAnswerRequest",
+  "description": "POST /api/harness/questions/runtime/{questionId}/answer 请求体：每个问题项一条回答。",
+  "type": "object",
+  "properties": {
+    "answers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "selected": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "custom": { "type": ["string", "null"] }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["answers"],
+  "additionalProperties": false
+}

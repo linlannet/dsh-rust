@@ -252,6 +252,32 @@
         "rust"
       ],
       "status": "handwritten-sample"
+    },
+    {
+      "id": "http.desktop.007-questions",
+      "path": "http/desktop/007-questions",
+      "tags": [
+        "desktop",
+        "http",
+        "questions"
+      ],
+      "appliesTo": [
+        "rust"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.desktop.008-question-answer",
+      "path": "http/desktop/008-question-answer",
+      "tags": [
+        "desktop",
+        "http",
+        "questions"
+      ],
+      "appliesTo": [
+        "rust"
+      ],
+      "status": "handwritten-sample"
     }
   ]
 }

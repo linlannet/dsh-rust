@@ -1,0 +1,17 @@
+{
+  "scenario": "http/desktop/008-question-answer",
+  "contracts": {
+    "request": "v1/http/desktop/question-answer.request.schema.json",
+    "response": "v1/http/desktop/question-answer.response.schema.json"
+  },
+  "origin": "handwritten-sample",
+  "recorded": false,
+  "capturedAt": null,
+  "source": {
+    "repo": null,
+    "commit": null,
+    "endpoint": "POST /api/harness/questions/runtime/{questionId}/answer"
+  },
+  "normalized": [],
+  "redacted": ["apiKey", "authorization"]
+}

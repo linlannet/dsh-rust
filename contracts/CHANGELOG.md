@@ -6,6 +6,10 @@
 
 ### Added
 
+- 新增 `v1/http/desktop/question.schema.json`、`questions.response.schema.json`、`question-answer.request.schema.json`、`question-answer.response.schema.json`：人工提问列表项（`questionId/agentId?/questions[{id,question,header?,options?,multiSelect}]/createdAt?`）、回答请求与 `{submitted,error?}` 响应。
+- 新增人工提问端点：`GET /api/harness/questions/runtime/pending`、`POST /api/harness/questions/runtime/{questionId}/answer`（桌面实际路径）、`POST /api/harness/questions/{questionId}/answer|skip`（设计文档路径）；`v1/openapi.yaml` 同步再生成。
+- 新增 2 组 fixtures：待回答列表（`http/desktop/007-questions`）、提交回答（`http/desktop/008-question-answer`）。
+- 新增内部事件 `RunEvent::QuestionAsked`：模型调用 `ask_user_question` 时 run 挂起；仅桌面 SSE profile 输出为 `question`，原生 `sse::encode` 跳过，线上事件序列不变。
 - 新增 `v1/http/desktop/approval.schema.json`、`approvals.response.schema.json`、`policies.response.schema.json`：审批列表项（`approvalId/sessionId/toolName/displayCommand?/arguments?/createdAt?`）与策略信封。
 - 新增 `v1/policy/tool-policy.schema.json`：工具策略（`rules[{tool,action,arguments?,reason?}]` + `default`），`tool` 支持 `*` 通配，规则首个匹配生效。
 - 新增桌面审批端点：`GET /api/harness/approvals/runtime/pending`、`POST /api/harness/approvals/runtime/{approvalId}/resolve`（桌面实际路径）、`POST /api/harness/approvals/{id}/approve|reject`（设计文档路径）、`GET/PUT /api/harness/settings/policies`；`v1/openapi.yaml` 同步再生成。

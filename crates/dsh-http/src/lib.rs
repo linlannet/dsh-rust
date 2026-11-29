@@ -55,8 +55,14 @@ pub mod routes {
     pub const APPROVAL_REJECT: &str = "/api/harness/approvals/{approval_id}/reject";
     /// 桌面端：工具策略读取/替换（需管理 token 或回环）。
     pub const SETTINGS_POLICIES: &str = "/api/harness/settings/policies";
-    /// 桌面端：待回答问题列表（本版空态，P8 接真实逻辑）。
+    /// 桌面端：待回答问题列表。
     pub const QUESTIONS_PENDING: &str = "/api/harness/questions/runtime/pending";
+    /// 桌面端：提交回答（桌面实际调用路径）。
+    pub const QUESTIONS_ANSWER: &str = "/api/harness/questions/runtime/{question_id}/answer";
+    /// 桌面端：提交回答（设计文档路径）。
+    pub const QUESTIONS_ANSWER_DESIGN: &str = "/api/harness/questions/{question_id}/answer";
+    /// 桌面端：跳过问题（设计文档路径）。
+    pub const QUESTIONS_SKIP: &str = "/api/harness/questions/{question_id}/skip";
     /// 桌面端：激活插件。
     pub const PLUGIN_ACTIVATE: &str = "/api/harness/plugins/activate";
     /// 桌面端：启用插件。

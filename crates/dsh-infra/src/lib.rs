@@ -13,7 +13,7 @@ pub use memory::{InMemoryRunEventLog, InMemorySessionEventLog, InMemorySessionRe
 pub use model::{FakeModel, FakeScript};
 pub use sandbox::ReadFileSandbox;
 pub use store::{SqliteEventLog, SqliteSessionRepository, SqliteStore};
-pub use tools::{ClockTool, EchoTool, ReadFileTool};
+pub use tools::{AskUserQuestionTool, ClockTool, EchoTool, ReadFileTool};
 
 #[cfg(feature = "deepseek")]
 pub use model::DeepSeekModel;

@@ -12,7 +12,10 @@ use dsh_http::{AppState, AuthConfig, build_router};
 use dsh_infra::{
     EchoTool, FakeModel, FakeScript, InMemorySessionEventLog, InMemorySessionRepository,
 };
-use dsh_types::Error;
+use dsh_types::{
+    Error, QuestionDecision, QuestionItem, QuestionStatus, QuestionTicket, RunId, TenantId,
+    now_rfc3339,
+};
 use serde_json::Value;
 use tower::ServiceExt;
 
@@ -363,6 +366,114 @@ async fn approvals_and_questions_pending_return_empty_envelopes() {
             "{uri} 是显式空态，不应带降级头"
         );
     }
+}
+
+#[tokio::test]
+async fn question_pending_answer_and_skip_round_trip() {
+    let (app, state) = app_with_model(Arc::new(FakeModel::new(FakeScript::Echo)));
+    let run_id = RunId::parse("run-1").expect("run");
+    let mut receiver = state.service.runs().suspend_question(
+        &run_id,
+        QuestionTicket {
+            id: "qst-1".to_owned(),
+            run_id: run_id.clone(),
+            session_id: None,
+            tenant_id: TenantId::parse("default").expect("tenant"),
+            questions: vec![QuestionItem {
+                id: "q1".to_owned(),
+                question: "继续执行？".to_owned(),
+                header: None,
+                options: None,
+                multi_select: false,
+            }],
+            created_at: now_rfc3339(),
+            status: QuestionStatus::Pending,
+            resolved_at: None,
+        },
+    );
+
+    let (status, _headers, json) = send(
+        app.clone(),
+        "GET",
+        "/api/harness/questions/runtime/pending",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["data"][0]["questionId"], "qst-1");
+    assert_eq!(json["data"][0]["questions"][0]["id"], "q1");
+
+    let (status, _headers, json) = send(
+        app.clone(),
+        "POST",
+        "/api/harness/questions/runtime/qst-1/answer",
+        Some(r#"{"answers":[{"id":"q1","selected":["是"]}]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["data"]["submitted"], true);
+    assert!(matches!(
+        receiver.try_recv(),
+        Ok(QuestionDecision::Answer(answers)) if answers.len() == 1
+    ));
+
+    // 重复回答 → A0409。
+    let (status, _headers, json) = send(
+        app.clone(),
+        "POST",
+        "/api/harness/questions/runtime/qst-1/answer",
+        Some(r#"{"answers":[]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{json}");
+    assert_eq!(json["code"], "A0409");
+
+    // 未知问题单 → A0404。
+    let (status, _headers, json) = send(
+        app.clone(),
+        "POST",
+        "/api/harness/questions/qst-unknown/skip",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{json}");
+    assert_eq!(json["code"], "A0404");
+
+    // 设计路径跳过。
+    let run_id = RunId::parse("run-2").expect("run");
+    let mut receiver = state.service.runs().suspend_question(
+        &run_id,
+        QuestionTicket {
+            id: "qst-2".to_owned(),
+            run_id: run_id.clone(),
+            session_id: None,
+            tenant_id: TenantId::parse("default").expect("tenant"),
+            questions: vec![QuestionItem {
+                id: "q1".to_owned(),
+                question: "继续执行？".to_owned(),
+                header: None,
+                options: None,
+                multi_select: false,
+            }],
+            created_at: now_rfc3339(),
+            status: QuestionStatus::Pending,
+            resolved_at: None,
+        },
+    );
+    let (status, _headers, json) = send(
+        app.clone(),
+        "POST",
+        "/api/harness/questions/qst-2/skip",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["data"]["submitted"], true);
+    assert!(matches!(
+        receiver.try_recv(),
+        Ok(QuestionDecision::Skip { .. })
+    ));
+    assert!(state.service.runs().pending_questions(None).is_empty());
 }
 
 #[tokio::test]

@@ -2,7 +2,7 @@
 //!
 //! P2 阶段定义桌面侧数据形状；P3/P4/P5 再填充真实数据来源。
 
-use dsh_types::{AgentId, ApprovalTicket};
+use dsh_types::{AgentId, ApprovalTicket, QuestionAnswer, QuestionTicket};
 use serde::{Deserialize, Serialize};
 
 /// 桌面端统一响应信封：`{code, info, data}`。
@@ -267,4 +267,99 @@ pub struct ApprovalResolution {
     pub approval_id: String,
     /// 决策后的状态。
     pub status: String,
+}
+
+/// 问题选项，对齐桌面 `RuntimeQuestionItem.options`。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeQuestionOption {
+    /// 选项展示文本。
+    pub label: String,
+    /// 选项说明。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// 单个问题项，对齐桌面 `RuntimeQuestionItem`。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeQuestionItem {
+    /// 问题项 ID。
+    pub id: String,
+    /// 问题正文。
+    pub question: String,
+    /// 分组标题。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub header: Option<String>,
+    /// 可选项。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub options: Option<Vec<RuntimeQuestionOption>>,
+    /// 是否多选。
+    pub multi_select: bool,
+}
+
+/// 待回答问题，对齐桌面 `RuntimeQuestion`。
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeQuestion {
+    /// 问题单 ID。
+    pub question_id: String,
+    /// 归属 Agent（本版未单独记录）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    /// 问题项列表。
+    pub questions: Vec<RuntimeQuestionItem>,
+    /// 创建时间。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+}
+
+impl RuntimeQuestion {
+    /// 由问题单投影为桌面 DTO。
+    pub fn from_ticket(ticket: &QuestionTicket) -> Self {
+        Self {
+            question_id: ticket.id.clone(),
+            agent_id: None,
+            questions: ticket
+                .questions
+                .iter()
+                .map(|item| RuntimeQuestionItem {
+                    id: item.id.clone(),
+                    question: item.question.clone(),
+                    header: item.header.clone(),
+                    options: item.options.as_ref().map(|options| {
+                        options
+                            .iter()
+                            .map(|option| RuntimeQuestionOption {
+                                label: option.label.clone(),
+                                description: option.description.clone(),
+                            })
+                            .collect()
+                    }),
+                    multi_select: item.multi_select,
+                })
+                .collect(),
+            created_at: Some(ticket.created_at.clone()),
+        }
+    }
+}
+
+/// 桌面 `POST /api/harness/questions/runtime/{id}/answer` 请求体。
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnswerQuestionRequest {
+    /// 每个问题项的回答。
+    #[serde(default)]
+    pub answers: Vec<QuestionAnswer>,
+}
+
+/// 问题回答/跳过结果，对齐桌面 `{submitted,error?}`。
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionAnswerResult {
+    /// 是否已提交。
+    pub submitted: bool,
+    /// 失败原因。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }

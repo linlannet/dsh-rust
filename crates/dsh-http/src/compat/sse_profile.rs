@@ -186,6 +186,19 @@ fn translate(stream: &mut DesktopEventStream, event: RunEvent) -> Option<(String
             })
             .to_string(),
         )),
+        RunEvent::QuestionAsked {
+            question_id,
+            run_id,
+            questions,
+        } => Some((
+            "question".to_owned(),
+            json!({
+                "questionId": question_id,
+                "runId": run_id.as_str(),
+                "questions": questions,
+            })
+            .to_string(),
+        )),
         RunEvent::Done {
             finish_reason,
             usage,
@@ -375,6 +388,47 @@ mod tests {
         assert_eq!(approval["toolName"], "read_file");
         assert_eq!(approval["arguments"]["path"], "/tmp/a");
         assert_eq!(approval["policy"], "approve");
+    }
+
+    #[tokio::test]
+    async fn question_asked_emits_question_event() {
+        let (sink, rx) = channel();
+        sink.emit(started());
+        sink.emit(RunEvent::QuestionAsked {
+            question_id: "qst-1".to_owned(),
+            run_id: RunId::parse("run-1").expect("run"),
+            questions: vec![dsh_types::QuestionItem {
+                id: "q1".to_owned(),
+                question: "继续执行？".to_owned(),
+                header: Some("确认".to_owned()),
+                options: Some(vec![dsh_types::QuestionOption {
+                    label: "是".to_owned(),
+                    description: None,
+                }]),
+                multi_select: false,
+            }],
+        });
+        sink.emit(RunEvent::Done {
+            finish_reason: FinishReason::Stop,
+            usage: None,
+        });
+        drop(sink);
+
+        let events = collect(rx, 65536).await;
+        assert_eq!(
+            events
+                .iter()
+                .map(|event| event.0.as_str())
+                .collect::<Vec<_>>(),
+            vec!["meta", "question", "done"]
+        );
+        let question: serde_json::Value = serde_json::from_str(&events[1].2).expect("question");
+        assert_eq!(question["questionId"], "qst-1");
+        assert_eq!(question["runId"], "run-1");
+        assert_eq!(question["questions"][0]["id"], "q1");
+        assert_eq!(question["questions"][0]["question"], "继续执行？");
+        assert_eq!(question["questions"][0]["multiSelect"], false);
+        assert_eq!(question["questions"][0]["options"][0]["label"], "是");
     }
 
     #[tokio::test]

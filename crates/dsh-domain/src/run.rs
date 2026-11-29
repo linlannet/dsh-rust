@@ -1,6 +1,6 @@
 //! 运行事件与状态。
 
-use dsh_types::{AgentId, Error, JsonValue, RunId, SessionId};
+use dsh_types::{AgentId, Error, JsonValue, QuestionItem, RunId, SessionId};
 
 /// 工具调用状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,6 +139,17 @@ pub enum RunEvent {
         arguments: JsonValue,
         /// 命中的策略摘要。
         policy: String,
+    },
+    /// 模型发起人工提问，运行已挂起等待用户回答。
+    ///
+    /// 原生 SSE 契约不包含该事件，`sse::encode` 会跳过它；桌面 profile 映射为 `question`。
+    QuestionAsked {
+        /// 问题单 ID。
+        question_id: String,
+        /// 运行 ID。
+        run_id: RunId,
+        /// 问题项列表。
+        questions: Vec<QuestionItem>,
     },
     /// 正常终止。
     Done {

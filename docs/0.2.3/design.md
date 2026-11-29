@@ -97,7 +97,7 @@ crates/dsh-http/src/compat/
 | `ToolCall{running}` | `step_break` | `{toolName, callId, status, arguments}` |
 | `ToolCall{success/failed}` | `step_break` + `tool_result` | `{…,status}` / `{callId,toolName,result,error}` |
 | `ApprovalRequired`（新） | `approval` | `{approvalId, runId, toolName, arguments, policy}` |
-| `QuestionAsked`（新） | `question` | `{questionId, runId, question, options?}` |
+| `QuestionAsked`（新） | `question` | `{questionId, runId, questions}` |
 | `AssistantCompleted`/`RunFinished` | `done` | `{sessionId, runId, finishReason, usage}` |
 | `Error` | `error` | `{code, message}` |
 | 心跳 | `: keepalive` | — |
@@ -262,10 +262,78 @@ runner 内部用 `ToolOutcome { Done(Result<JsonValue, Error>), Cancelled }` 区
 
 ## 六、人工介入（提问）
 
-- 模型在推理中可发起 `question`：`Question { id, run_id, tenant_id, question, options?, created_at, status }`。
-- 发出 SSE `question` 事件，run 阻塞等待回答；桌面经 `/api/harness/questions/{id}/answer` 提交回答或 `/skip`。
-- 超时未答按策略默认值处理。
-- 提问与审批共用挂起/恢复机制（`RunRegistry` 的挂起槽区分 `approval`/`question`）。
+### 6.1 触发方式（以桌面实际实现为准）
+
+桌面端已把人工提问实现为内置工具 `ask_user_question`（`QuestionCard` 注释与 `ConversationView` 均按该工具名判断）。因此本版不新增模型私有协议：模型调用工具 `ask_user_question`，runner 在**工具查找与执行之前**拦截，挂起 run，发出 `QuestionAsked`，等待回答/跳过。`dsh-infra` 注册一个仅声明 descriptor 的 `AskUserQuestionTool`，让模型能在工具目录中看到它；其 `call` 永远不应被直接执行。
+
+### 6.2 类型与事件
+
+`dsh-types::question`：
+
+```text
+QuestionOption   = { label, description? }
+QuestionItem     = { id, question, header?, options?: QuestionOption[], multiSelect }
+QuestionStatus   = pending | answered | skipped
+QuestionTicket   = { id, run_id, session_id?, tenant_id, questions, created_at,
+                     status, resolved_at? }
+QuestionAnswer   = { id, selected: string[], custom? }
+QuestionDecision = Answer(QuestionAnswer[]) | Skip{reason}
+```
+
+数据形状对齐桌面 `RuntimeQuestion`：问题项是数组 `questions[]`（设计早期草案的单问题形态不再使用）。事件：
+
+```text
+RunEvent::QuestionAsked { question_id, run_id, questions }
+```
+
+原生 `sse::encode` 跳过该事件（与 `Started`/`ApprovalRequired` 一致）；桌面 `sse_profile` 映射为 `question`，载荷 `{questionId, runId, questions}`。
+
+### 6.3 挂起/恢复（与审批共用）
+
+`RunRegistry` 的 `suspended` 从“单一审批槽”改为枚举槽：
+
+```text
+Suspension = Approval { approval_id, sender: oneshot<ApprovalDecision> }
+           | Question { question_id, sender: oneshot<QuestionDecision> }
+```
+
+一个 run 同一时刻只有一个挂起（审批或提问），通过枚举区分，避免两套等待状态互相覆盖。新增 `questions` 表（容量 1024，保留已决记录用于重复决策判定）与方法：
+
+| 方法 | 语义 |
+| --- | --- |
+| `suspend_question(run_id, ticket) -> Receiver<QuestionDecision>` | 登记问题单与挂起槽 |
+| `resolve_question(id, decision)` | 未知 `NotFound`、已决 `Conflict`；更新状态/时间并唤醒 run |
+| `pending_questions(tenant)` | 仅 `pending`，按创建时间升序，租户过滤 |
+| `skip_all_questions(reason)` | 关闭时把在途提问按跳过处理 |
+
+`RunRegistration::drop` 按枚举清理对应挂起槽与仍待决的单据；`deny_all_suspended` 只处理审批分支，不再误伤提问。问题单 id 采用 `qst-<millis>-<counter>`。
+
+### 6.4 Runner 判定与超时
+
+runner 在重复调用检查后、工具查找前增加分支：`call.name == ask_user_question` 时调用 `ask_user_question(...)`：
+
+1. 解析参数 `{questions:[{id?,question,header?,options?,multiSelect?}]}`（兼容单问题 `question`；缺 `id` 生成 `q1..`；空则补兜底问题）。
+2. 生成 `QuestionTicket` → `runs.suspend_question` → `sink.emit(QuestionAsked)`。
+3. `tokio::select!` 同时等待回答、`signal.changed()` 与超时（复用 `ToolPolicyRuntime::approval_timeout()`，默认 300s）：
+   - 回答 → 工具结果 `{"submitted":true,"answers":[...]}`，run 继续；
+   - 跳过 → 工具结果 `{"submitted":false,"skipped":true,"reason":...}`，run 继续；
+   - 取消 → 先按跳过清理挂起单，再以 `FinishReason::Cancelled` 收尾；
+   - 超时 → 先 `resolve_question(Skip{question timed out})` 清理，再返回跳过结果，不阻塞运行。
+
+跳过与超时都作为**工具成功结果**返回，避免模型把“用户未回答”误判为工具故障。
+
+### 6.5 HTTP 端点
+
+- `GET /api/harness/questions/runtime/pending` → 统一信封 + `RuntimeQuestion[]`。
+- `POST /api/harness/questions/runtime/{questionId}/answer`（**桌面实际路径，优先兼容**）：body `{answers:[{id,selected,custom?}]}` → `{submitted:true}`。
+- `POST /api/harness/questions/{questionId}/answer`（设计文档路径）：与桌面路径共用决策逻辑。
+- `POST /api/harness/questions/{questionId}/skip`（设计文档路径）：按跳过解决。
+- 未知问题单 `A0404`，重复回答/跳过 `A0409`。
+
+### 6.6 关闭与事件映射
+
+关闭流程在审批 `deny_all_suspended` 之后调用 `skip_all_questions`，保证提问中的 run 不卡死。桌面 SSE 映射见 §3.3：`QuestionAsked → question`。
+
 
 ## 七、事件治理与会话导出/审计
 
@@ -362,7 +430,7 @@ dsh-runtime
 | P5 | 插件页 + T1/T2 降级面 + API Key | A6/A7/A8 通过 | 已完成 |
 | **P6** | **Sidecar 托管契约（CLI/ready/SIGTERM/退出码/smoke）** | A10/A11/A12 通过 | **已完成** |
 | P7 | 审批与权限矩阵：策略、审批单、挂起/恢复 | A13 通过 | 已完成 |
-| P8 | 人工介入：question 事件、回答端点 | A14 通过 | 待办 |
+| P8 | 人工介入：question 事件、回答端点 | A14 通过 | 已完成 |
 | P9 | 完整鉴权：多 key 管理、Bearer、白名单 | A15 通过 | 待办 |
 | P10 | 多租户：tenant 提取、行级隔离 | A16 通过 | 待办 |
 | P11 | 事件归档/清理 + 会话导出/审计 | A17/A18 通过 | 待办 |

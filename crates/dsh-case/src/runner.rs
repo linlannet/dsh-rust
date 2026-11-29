@@ -11,15 +11,19 @@ use dsh_domain::{
     Usage,
 };
 use dsh_types::{
-    AgentId, ApprovalDecision, ApprovalStatus, ApprovalTicket, ContentBlock, Error, ErrorCode,
-    JsonValue, PolicyDecision, RunId, SessionEvent, SessionId, TenantId, TimeoutAction, event_type,
-    now_rfc3339,
+    ASK_USER_QUESTION_TOOL, AgentId, ApprovalDecision, ApprovalStatus, ApprovalTicket,
+    ContentBlock, Error, ErrorCode, JsonValue, PolicyDecision, QuestionDecision, QuestionItem,
+    QuestionOption, QuestionStatus, QuestionTicket, RunId, SessionEvent, SessionId, TenantId,
+    TimeoutAction, event_type, now_rfc3339,
 };
 
 use crate::blocking::block_on_store;
 use crate::event_sink::EventSink;
 use crate::policy::ToolPolicyRuntime;
-use crate::run_registry::{RunRegistration, RunRegistry, new_approval_id};
+use crate::run_registry::{RunRegistration, RunRegistry, new_approval_id, new_question_id};
+
+/// 未配置策略时的提问等待超时（秒）。
+const DEFAULT_QUESTION_TIMEOUT_S: u64 = 300;
 
 /// 运行配置。
 #[derive(Debug, Clone)]
@@ -481,31 +485,51 @@ impl AgentService {
                             }),
                         );
 
-                        let execution = match self.tools.get(&call.name) {
-                            Some(tool) => {
-                                let mut gate = self.policy.as_ref().map(|policy| ApprovalGate {
-                                    policy: policy.as_ref(),
-                                    runs: self.runs.as_ref(),
-                                    run_id: &run_id,
-                                    session_id: &session_id,
-                                    tenant: tenant.as_ref(),
-                                    sink,
-                                    signal: &mut signal,
-                                });
-                                execute_tool(
-                                    tool,
-                                    self.hooks.clone(),
-                                    &call.name,
-                                    call.arguments.clone(),
-                                    self.config.tool_timeout,
-                                    gate.as_mut(),
-                                )
-                                .await
+                        let execution = if call.name == ASK_USER_QUESTION_TOOL {
+                            let timeout = self
+                                .policy
+                                .as_ref()
+                                .map(|policy| policy.approval_timeout())
+                                .unwrap_or_else(|| Duration::from_secs(DEFAULT_QUESTION_TIMEOUT_S));
+                            ask_user_question(
+                                self.runs.as_ref(),
+                                &run_id,
+                                &session_id,
+                                tenant.as_ref(),
+                                sink,
+                                &mut signal,
+                                timeout,
+                                call.arguments.clone(),
+                            )
+                            .await
+                        } else {
+                            match self.tools.get(&call.name) {
+                                Some(tool) => {
+                                    let mut gate =
+                                        self.policy.as_ref().map(|policy| ApprovalGate {
+                                            policy: policy.as_ref(),
+                                            runs: self.runs.as_ref(),
+                                            run_id: &run_id,
+                                            session_id: &session_id,
+                                            tenant: tenant.as_ref(),
+                                            sink,
+                                            signal: &mut signal,
+                                        });
+                                    execute_tool(
+                                        tool,
+                                        self.hooks.clone(),
+                                        &call.name,
+                                        call.arguments.clone(),
+                                        self.config.tool_timeout,
+                                        gate.as_mut(),
+                                    )
+                                    .await
+                                }
+                                None => ToolOutcome::Done(Err(Error::new(
+                                    ErrorCode::InvalidRequest,
+                                    format!("unknown tool: {}", call.name),
+                                ))),
                             }
-                            None => ToolOutcome::Done(Err(Error::new(
-                                ErrorCode::InvalidRequest,
-                                format!("unknown tool: {}", call.name),
-                            ))),
                         };
 
                         let execution = match execution {
@@ -962,6 +986,153 @@ impl ApprovalGate<'_> {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/// 解析模型传入的 `ask_user_question` 参数为问题项列表。
+///
+/// 兼容两种形态：`{"questions":[{...}]}`（桌面多问题卡）与 `{"question":"..."}`；
+/// 问题项缺 `id` 时按顺序生成 `q1..`，列表为空时补一条兜底问题。
+fn parse_questions(arguments: &JsonValue) -> Vec<QuestionItem> {
+    let raw = arguments
+        .get("questions")
+        .and_then(|value| value.as_array())
+        .cloned()
+        .or_else(|| arguments.get("question").map(|_| vec![arguments.clone()]))
+        .unwrap_or_default();
+
+    let mut items = Vec::with_capacity(raw.len());
+    for (index, value) in raw.iter().enumerate() {
+        let question = value
+            .get("question")
+            .and_then(|value| value.as_str())
+            .unwrap_or("请补充信息");
+        let id = value
+            .get("id")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("q{}", index + 1));
+        let header = value
+            .get("header")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned);
+        let multi_select = value
+            .get("multiSelect")
+            .or_else(|| value.get("multi_select"))
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
+        let options = value
+            .get("options")
+            .and_then(|value| value.as_array())
+            .map(|options| {
+                options
+                    .iter()
+                    .filter_map(|option| {
+                        let label = option.get("label").and_then(|value| value.as_str())?;
+                        Some(QuestionOption {
+                            label: label.to_owned(),
+                            description: option
+                                .get("description")
+                                .and_then(|value| value.as_str())
+                                .map(str::to_owned),
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .filter(|options| !options.is_empty());
+        items.push(QuestionItem {
+            id,
+            question: question.to_owned(),
+            header,
+            options,
+            multi_select,
+        });
+    }
+
+    if items.is_empty() {
+        items.push(QuestionItem {
+            id: "q1".to_owned(),
+            question: "请补充信息".to_owned(),
+            header: None,
+            options: None,
+            multi_select: false,
+        });
+    }
+    items
+}
+
+/// 发起人工提问并挂起当前运行，等待回答/跳过/取消/超时。
+///
+/// 回答与跳过都作为工具成功结果返回，让模型继续后续步骤；只有取消才终止运行。
+#[allow(clippy::too_many_arguments)]
+async fn ask_user_question(
+    runs: &RunRegistry,
+    run_id: &RunId,
+    session_id: &SessionId,
+    tenant: Option<&TenantId>,
+    sink: &dyn EventSink,
+    signal: &mut tokio::sync::watch::Receiver<bool>,
+    timeout: Duration,
+    arguments: JsonValue,
+) -> ToolOutcome {
+    let question_id = new_question_id();
+    let questions = parse_questions(&arguments);
+    let ticket = QuestionTicket {
+        id: question_id.clone(),
+        run_id: run_id.clone(),
+        session_id: Some(session_id.clone()),
+        tenant_id: tenant.cloned().unwrap_or_else(default_tenant),
+        questions: questions.clone(),
+        created_at: now_rfc3339(),
+        status: QuestionStatus::Pending,
+        resolved_at: None,
+    };
+    let receiver = runs.suspend_question(run_id, ticket);
+    sink.emit(RunEvent::QuestionAsked {
+        question_id: question_id.clone(),
+        run_id: run_id.clone(),
+        questions,
+    });
+
+    tokio::select! {
+        changed = signal.changed() => {
+            let _ = changed;
+            let _ = runs.resolve_question(
+                &question_id,
+                QuestionDecision::Skip {
+                    reason: "run cancelled".to_owned(),
+                },
+            );
+            ToolOutcome::Cancelled
+        }
+        received = tokio::time::timeout(timeout, receiver) => {
+            match received {
+                Ok(Ok(QuestionDecision::Answer(answers))) => ToolOutcome::Done(Ok(
+                    serde_json::json!({"submitted": true, "answers": answers}),
+                )),
+                Ok(Ok(QuestionDecision::Skip { reason })) => ToolOutcome::Done(Ok(
+                    serde_json::json!({"submitted": false, "skipped": true, "reason": reason}),
+                )),
+                Ok(Err(_)) => ToolOutcome::Done(Ok(serde_json::json!({
+                    "submitted": false,
+                    "skipped": true,
+                    "reason": "question channel closed",
+                }))),
+                Err(_) => {
+                    let _ = runs.resolve_question(
+                        &question_id,
+                        QuestionDecision::Skip {
+                            reason: "question timed out".to_owned(),
+                        },
+                    );
+                    ToolOutcome::Done(Ok(serde_json::json!({
+                        "submitted": false,
+                        "skipped": true,
+                        "reason": "question timed out",
+                    })))
                 }
             }
         }
@@ -2335,5 +2506,211 @@ mod tests {
         assert_eq!(outcome.status, RunStatus::Cancelled);
         assert_eq!(outcome.finish_reason, FinishReason::Cancelled);
         assert_eq!(tool.calls.load(Ordering::Relaxed), 0);
+    }
+
+    /// 第一次调用 `ask_user_question`，之后返回文本。
+    struct AskThenText {
+        called: AtomicUsize,
+    }
+
+    impl ModelPort for AskThenText {
+        fn step<'a>(&'a self, _request: ModelRequest) -> BoxFuture<'a, Result<ModelStep, Error>> {
+            let index = self.called.fetch_add(1, Ordering::Relaxed);
+            Box::pin(async move {
+                if index == 0 {
+                    Ok(ModelStep::ToolCalls {
+                        calls: vec![ToolCallRequest {
+                            tool_call_id: "call-q".to_owned(),
+                            name: ASK_USER_QUESTION_TOOL.to_owned(),
+                            arguments: serde_json::json!({
+                                "questions": [{
+                                    "id": "q1",
+                                    "question": "继续执行？",
+                                    "header": "确认",
+                                    "options": [{"label": "是"}, {"label": "否"}],
+                                    "multiSelect": false
+                                }]
+                            }),
+                        }],
+                        text: None,
+                    })
+                } else {
+                    Ok(ModelStep::Text {
+                        delta: "done".to_owned(),
+                    })
+                }
+            })
+        }
+
+        fn name(&self) -> &'static str {
+            "ask-then-text"
+        }
+    }
+
+    fn question_service(timeout: Duration) -> Arc<AgentService> {
+        let policy = Arc::new(ToolPolicyRuntime::new(
+            ToolPolicy::default(),
+            timeout,
+            TimeoutAction::Deny,
+        ));
+        Arc::new(
+            AgentService::new(
+                Arc::new(AskThenText {
+                    called: AtomicUsize::new(0),
+                }),
+                Arc::new(ToolRegistry::default()),
+                Arc::new(InMemorySessionRepository::default()),
+                Arc::new(InMemorySessionEventLog::default()),
+                Arc::new(RunRegistry::default()),
+                RunnerConfig {
+                    max_steps: 4,
+                    tool_timeout: Duration::from_secs(2),
+                    model_timeout: Duration::from_secs(2),
+                },
+            )
+            .with_tool_policy(policy),
+        )
+    }
+
+    async fn wait_pending_question(service: &AgentService) -> String {
+        for _ in 0..400 {
+            if let Some(ticket) = service.runs().pending_questions(None).first() {
+                return ticket.id.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("run did not suspend for question");
+    }
+
+    #[tokio::test]
+    async fn question_answer_resumes_run() {
+        let service = question_service(Duration::from_secs(2));
+        let sink = Arc::new(CollectSink::default());
+        let running = {
+            let service = Arc::clone(&service);
+            let sink = Arc::clone(&sink);
+            tokio::spawn(async move {
+                service
+                    .run(RunRequest::new(agent(), "go"), sink.as_ref(), None)
+                    .await
+            })
+        };
+
+        let question_id = wait_pending_question(&service).await;
+        assert!(sink.events().iter().any(|event| matches!(
+            event,
+            RunEvent::QuestionAsked { question_id: id, questions, .. }
+                if id == &question_id && questions.len() == 1
+        )));
+        service
+            .runs()
+            .resolve_question(
+                &question_id,
+                QuestionDecision::Answer(vec![dsh_types::QuestionAnswer {
+                    id: "q1".to_owned(),
+                    selected: vec!["是".to_owned()],
+                    custom: None,
+                }]),
+            )
+            .expect("answer");
+        let outcome = running.await.expect("join").expect("run");
+
+        assert_eq!(outcome.status, RunStatus::Completed);
+        assert_eq!(outcome.text, "done");
+        assert_eq!(outcome.tool_calls[0].status, ToolCallStatus::Completed);
+        assert_eq!(
+            outcome.tool_calls[0]
+                .result
+                .as_ref()
+                .and_then(|result| result.get("submitted"))
+                .and_then(|value| value.as_bool()),
+            Some(true)
+        );
+        assert!(service.runs().pending_questions(None).is_empty());
+    }
+
+    #[tokio::test]
+    async fn question_skip_continues_run() {
+        let service = question_service(Duration::from_secs(2));
+        let running = {
+            let service = Arc::clone(&service);
+            tokio::spawn(async move {
+                service
+                    .run(
+                        RunRequest::new(agent(), "go"),
+                        &CollectSink::default(),
+                        None,
+                    )
+                    .await
+            })
+        };
+
+        let question_id = wait_pending_question(&service).await;
+        service
+            .runs()
+            .resolve_question(
+                &question_id,
+                QuestionDecision::Skip {
+                    reason: "not now".to_owned(),
+                },
+            )
+            .expect("skip");
+        let outcome = running.await.expect("join").expect("run");
+
+        assert_eq!(outcome.status, RunStatus::Completed);
+        assert_eq!(outcome.text, "done");
+        assert_eq!(
+            outcome.tool_calls[0]
+                .result
+                .as_ref()
+                .and_then(|result| result.get("skipped"))
+                .and_then(|value| value.as_bool()),
+            Some(true)
+        );
+        assert!(service.runs().pending_questions(None).is_empty());
+    }
+
+    #[tokio::test]
+    async fn question_timeout_skips_and_continues() {
+        let service = question_service(Duration::from_millis(20));
+
+        let outcome = service
+            .run(
+                RunRequest::new(agent(), "go"),
+                &CollectSink::default(),
+                None,
+            )
+            .await
+            .expect("run");
+
+        assert_eq!(outcome.status, RunStatus::Completed);
+        assert_eq!(outcome.text, "done");
+        assert_eq!(outcome.tool_calls[0].status, ToolCallStatus::Completed);
+        assert!(service.runs().pending_questions(None).is_empty());
+    }
+
+    #[tokio::test]
+    async fn question_cancel_ends_run() {
+        let service = question_service(Duration::from_secs(5));
+        let running = {
+            let service = Arc::clone(&service);
+            tokio::spawn(async move {
+                service
+                    .run(
+                        RunRequest::new(agent(), "go"),
+                        &CollectSink::default(),
+                        None,
+                    )
+                    .await
+            })
+        };
+
+        let _question_id = wait_pending_question(&service).await;
+        service.cancel(None, &agent(), None).await.expect("cancel");
+        let outcome = running.await.expect("join").expect("run");
+
+        assert_eq!(outcome.status, RunStatus::Cancelled);
+        assert_eq!(outcome.finish_reason, FinishReason::Cancelled);
+        assert!(service.runs().pending_questions(None).is_empty());
     }
 }

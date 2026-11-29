@@ -4,6 +4,11 @@ use serde_json::Value;
 /// JSON 值别名，避免领域层直接依赖 serde_json。
 pub type JsonValue = Value;
 
+/// 人工提问工具名。
+///
+/// 模型调用该工具时，runner 不执行工具本身，而是挂起 run 等待用户回答。
+pub const ASK_USER_QUESTION_TOOL: &str = "ask_user_question";
+
 /// 一次工具调用请求。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -13,8 +13,9 @@ use dsh_case::{AgentService, RunRegistry, RunnerConfig, ToolPolicyRuntime, ToolR
 use dsh_domain::{EventLog, ModelPort, SessionRepository, Tool};
 use dsh_http::{AppState, AuthConfig};
 use dsh_infra::{
-    ClockTool, FakeModel, FakeScript, InMemorySessionEventLog, InMemorySessionRepository,
-    ReadFileSandbox, ReadFileTool, SqliteEventLog, SqliteSessionRepository, SqliteStore,
+    AskUserQuestionTool, ClockTool, FakeModel, FakeScript, InMemorySessionEventLog,
+    InMemorySessionRepository, ReadFileSandbox, ReadFileTool, SqliteEventLog,
+    SqliteSessionRepository, SqliteStore,
 };
 use dsh_plugin_host::{
     BackoffPolicy, DEFAULT_HOOK_TIMEOUT, DEFAULT_POLL_INTERVAL, HostConfig, PluginHook,
@@ -91,6 +92,7 @@ async fn run(overrides: cli::Overrides) -> Result<(), String> {
             .map_err(|error| format!("初始化沙箱失败：{error}"))?,
     );
     let registry = ToolRegistry::default();
+    registry.register(Arc::new(AskUserQuestionTool) as Arc<dyn Tool>);
     registry.register(Arc::new(dsh_infra::EchoTool) as Arc<dyn Tool>);
     registry.register(Arc::new(ClockTool) as Arc<dyn Tool>);
     registry.register(Arc::new(ReadFileTool::new(sandbox)) as Arc<dyn Tool>);
@@ -216,6 +218,12 @@ async fn run(overrides: cli::Overrides) -> Result<(), String> {
             .deny_all_suspended("service shutting down");
         if denied > 0 {
             tracing::info!(denied, "denied suspended approvals on shutdown");
+        }
+        let skipped = shutdown_service
+            .runs()
+            .skip_all_questions("service shutting down");
+        if skipped > 0 {
+            tracing::info!(skipped, "skipped pending questions on shutdown");
         }
         // 有限等待在途 run 结束，保证会话投影与事件在退出前写完
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);

@@ -8,6 +8,7 @@ pub mod error;
 pub mod ids;
 pub mod plugin;
 pub mod policy;
+pub mod question;
 pub mod session_event;
 pub mod time;
 pub mod tool;
@@ -20,9 +21,12 @@ pub use policy::{
     ApprovalDecision, ApprovalStatus, ApprovalTicket, PolicyAction, PolicyCondition,
     PolicyDecision, PolicyRule, TimeoutAction, ToolPolicy, tool_name_matches,
 };
+pub use question::{
+    QuestionAnswer, QuestionDecision, QuestionItem, QuestionOption, QuestionStatus, QuestionTicket,
+};
 pub use session_event::{SessionEvent, event_type};
 pub use time::{format_rfc3339, now_rfc3339};
-pub use tool::{JsonSchema, JsonValue, ToolCallRequest, ToolDescriptor};
+pub use tool::{ASK_USER_QUESTION_TOOL, JsonSchema, JsonValue, ToolCallRequest, ToolDescriptor};
 
 /// 当前契约草案版本，需与 `contracts/VERSION` 保持一致。
 pub const CONTRACT_VERSION: &str = "1.0.0-draft.1";

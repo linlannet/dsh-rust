@@ -11,6 +11,7 @@ pub mod approval;
 pub mod desktop;
 pub mod dto;
 pub mod plugin;
+pub mod question;
 pub mod settings;
 pub mod sse_profile;
 

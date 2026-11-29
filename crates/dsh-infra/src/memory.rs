@@ -213,6 +213,7 @@ impl InMemoryRunEventLog {
                             dsh_domain::RunEvent::Chunk { .. } => "chunk",
                             dsh_domain::RunEvent::ToolCall { .. } => "tool_call",
                             dsh_domain::RunEvent::ApprovalRequired { .. } => "approval",
+                            dsh_domain::RunEvent::QuestionAsked { .. } => "question",
                             dsh_domain::RunEvent::Done { .. } => "done",
                             dsh_domain::RunEvent::Error { .. } => "error",
                         })
