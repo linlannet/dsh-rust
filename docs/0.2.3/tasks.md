@@ -1,6 +1,6 @@
 # DeepSeek Harness Rust v0.2.3 任务清单：桌面接入 + 能力补全
 
-> 依赖：0.2.2 ｜ 覆盖：`spec.md` §2–§8（验收 A1–A23）｜ 状态：P1–P11 已完成，其余待办
+> 依赖：0.2.2 ｜ 覆盖：`spec.md` §2–§8（验收 A1–A23）｜ 状态：P1–P12 已完成，其余待办
 >
 > **范围声明**：本版吸收原 0.2.4 与「后续」的全部已知范围——审批矩阵、人工介入、完整鉴权、多租户、事件治理、可插拔存储、插件安全、宿主多实例/热重载、会话导出审计、插件事件流扩展、契约冻结 1.0.0。不再保留独立的 0.2.4 / 后续版本。
 >
@@ -21,7 +21,7 @@
 | P9 | 完整鉴权（多 key/Bearer/白名单） | A15 通过 | 已完成 |
 | P10 | 多租户（tenant 提取/行级隔离） | A16 通过 | 已完成 |
 | P11 | 事件归档/清理 + 会话导出/审计 | A17/A18 通过 | 已完成 |
-| P12 | 可插拔存储后端 | A19 通过 | 待办 |
+| P12 | 可插拔存储后端 | A19 通过 | 已完成 |
 | P13 | 插件安全（签名/沙箱/权限声明） | A20 通过 | 待办 |
 | P14 | 宿主多实例/容器隔离 + 热重载细粒度 | A21 通过 | 待办 |
 | P15 | 插件事件流扩展（session_event + SSE） | A22 通过 | 待办 |
@@ -152,9 +152,11 @@
 
 ## P12 可插拔存储后端
 
-- [ ] 抽象 `StorageBackend` trait（`open(config) -> (Arc<SessionRepository>, Arc<EventLog>)`），`dsh-runtime` 按 `DSH_STORE` 从注册表选实现；验收：`sqlite`/`memory` 切换功能等价
-- [ ] 同一份集成测试用例跑两种后端（参数化）；验收：`cargo test --workspace` 全绿
-- [ ] 预留扩展点文档（新增后端实现 trait 并注册即可）；验收：`dsh-domain` 不依赖具体后端
+> **已完成。** `StorageBackend`/`StorageRegistry` 在 `dsh-infra`；`DSH_STORE` 从注册表选择，内置 sqlite/memory。
+
+- [x] 抽象 `StorageBackend` trait（`open(config) -> (Arc<SessionRepository>, Arc<EventLog>)`），`dsh-runtime` 按 `DSH_STORE` 从注册表选实现；验收：`sqlite`/`memory` 切换功能等价
+- [x] 同一份集成测试用例跑两种后端（参数化）；验收：`cargo test --workspace` 全绿
+- [x] 预留扩展点文档（新增后端实现 trait 并注册即可）；验收：`dsh-domain` 不依赖具体后端
 
 ## P13 插件安全
 

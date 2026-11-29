@@ -385,6 +385,13 @@ runner 在重复调用检查后、工具查找前增加分支：`call.name == as
 - 不新增第三方存储后端实现；仅把切换路径打通，并确保 `memory` 与 `sqlite` 功能等价（集成测试同用例跑两种后端）。
 - 多租户 `tenant_id` 过滤在 trait 方法签名层统一，各后端实现都必须遵守。
 
+**实现备注（P12，已落地）**
+
+- `StorageBackend` 定义在 `crates/dsh-infra/src/store/backend.rs`：`name()` + `open() -> StorageParts { sessions, events, maintenance }`；`SqliteBackend` 在构造时接收路径，避免把配置类型下推到 `dsh-domain`。
+- `StorageRegistry` 维护 `name → Arc<dyn StorageBackend>`，`dsh-runtime` 注册内置后端后按 `DSH_STORE` 打开；未知名称在配置阶段即报错并列出可选值。
+- 扩展点：新增后端实现 `StorageBackend` 并 `register` 即可，HTTP/case 层不感知具体实现；`dsh-domain` 仍只依赖端口 trait。
+- 参数化测试 `memory_backend_is_equivalent` / `sqlite_backend_is_equivalent` 对两种后端执行同一组读写断言。
+
 ## 九、插件安全
 
 ### 9.1 签名校验

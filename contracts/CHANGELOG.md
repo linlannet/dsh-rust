@@ -35,6 +35,8 @@
 
 ### Changed
 
+- `DSH_STORE` 改为从 `StorageRegistry` 选择后端（内置 `sqlite`/`memory`），未知值在配置阶段报错并列出可选名称；行为与 0.2.2 一致。
+
 - **破坏性（rust 原生面）**：`GET /api/harness/plugins` 由 0.2.2 的 `{plugins, hostAvailable}` 对象改为桌面数组信封（`data: HarnessPlugin[]`），与桌面端 `listPlugins(): HarnessPlugin[]` 及 Java 侧一致；`plugins-list.response.schema.json` 保留为历史记录但不再被路由引用，`v1/openapi.yaml` 已切换到桌面 schema，相关集成测试同步更新。
 - 新增桌面 schema：`session-summary`、`conversation-message`、`harness-plugin`、`workspace-entry`、`model-setting`、`agent-stream.request` 及对应响应封装；新增 `http/desktop/{001-config-effective,002-sessions,003-session-messages,004-plugins}` fixtures。
 - 路由表新增桌面兼容端点：`/api/harness/console/sessions`、`.../{id}/messages`、`/api/agent/{agentId}/cancel`、`/api/agent/workspaces`（CRUD）、`/api/harness/settings/models`、`/api/harness/runtime/models`、`/api/harness/channels/presets`、审批/问题 pending 空态、插件 activate/enable/disable/uninstall/analyze-*。

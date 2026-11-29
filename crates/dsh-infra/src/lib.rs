@@ -13,8 +13,9 @@ pub use memory::{InMemoryRunEventLog, InMemorySessionEventLog, InMemorySessionRe
 pub use model::{FakeModel, FakeScript};
 pub use sandbox::ReadFileSandbox;
 pub use store::{
-    ArchivedEvent, CleanupReport, EventMaintenance, SqliteEventLog, SqliteSessionRepository,
-    SqliteStore, cutoff_rfc3339, default_archive_dir,
+    ArchivedEvent, CleanupReport, EventMaintenance, MemoryBackend, SqliteBackend, SqliteEventLog,
+    SqliteSessionRepository, SqliteStore, StorageBackend, StorageParts, StorageRegistry,
+    builtin_storage_names, cutoff_rfc3339, default_archive_dir,
 };
 pub use tools::{AskUserQuestionTool, ClockTool, EchoTool, ReadFileTool};
 

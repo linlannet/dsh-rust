@@ -8,14 +8,13 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use config::{Config, ModelChoice, StoreKind};
+use config::{Config, ModelChoice};
 use dsh_case::{AgentService, RunRegistry, RunnerConfig, ToolPolicyRuntime, ToolRegistry};
-use dsh_domain::{EventLog, ModelPort, SessionRepository, Tool};
+use dsh_domain::{ModelPort, Tool};
 use dsh_http::{AppState, AuthConfig};
 use dsh_infra::{
-    AskUserQuestionTool, ClockTool, FakeModel, FakeScript, InMemorySessionEventLog,
-    InMemorySessionRepository, ReadFileSandbox, ReadFileTool, SqliteEventLog,
-    SqliteSessionRepository, SqliteStore,
+    AskUserQuestionTool, ClockTool, FakeModel, FakeScript, ReadFileSandbox, ReadFileTool,
+    StorageRegistry,
 };
 use dsh_plugin_host::{
     BackoffPolicy, DEFAULT_HOOK_TIMEOUT, DEFAULT_POLL_INTERVAL, HostConfig, PluginHook,
@@ -25,13 +24,6 @@ use dsh_types::CONTRACT_VERSION;
 
 /// 关闭时等待宿主退出的宽限期。
 const PLUGIN_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
-
-/// 存储装配结果：会话仓库、事件日志与可选的事件治理能力。
-type StorageParts = (
-    Arc<dyn SessionRepository>,
-    Arc<dyn EventLog>,
-    Option<Arc<dyn dsh_infra::EventMaintenance>>,
-);
 
 /// 同步入口：先解析 CLI（`--version`/`--help` 立即退出、不建运行时），
 /// 再用 `--bind`/`--api-key`/`--data-dir` 覆盖环境变量，最后启动异步运行时。
@@ -105,28 +97,18 @@ async fn run(overrides: cli::Overrides) -> Result<(), String> {
     registry.register(Arc::new(ReadFileTool::new(sandbox)) as Arc<dyn Tool>);
     let tools = Arc::new(registry);
 
-    let (sessions, events, maintenance): StorageParts = match config.store_kind {
-        StoreKind::Sqlite => {
-            // 打开即建目录并执行迁移，失败直接以非零码退出
-            let store = Arc::new(SqliteStore::open(&config.db_path).map_err(|error| {
-                format!("打开数据库 {} 失败：{error}", config.db_path.display())
-            })?);
-            let log = Arc::new(SqliteEventLog::new(Arc::clone(&store)));
-            (
-                Arc::new(SqliteSessionRepository::new(store)),
-                log.clone() as Arc<dyn EventLog>,
-                Some(log as Arc<dyn dsh_infra::EventMaintenance>),
-            )
-        }
-        StoreKind::Memory => {
-            let log = Arc::new(InMemorySessionEventLog::default());
-            (
-                Arc::new(InMemorySessionRepository::default()),
-                log.clone() as Arc<dyn EventLog>,
-                Some(log as Arc<dyn dsh_infra::EventMaintenance>),
-            )
-        }
-    };
+    // 存储后端从注册表按 `DSH_STORE` 选择；未知名称在配置阶段已拒绝。
+    let mut storage = StorageRegistry::default();
+    storage.register(Arc::new(dsh_infra::MemoryBackend));
+    storage.register(Arc::new(dsh_infra::SqliteBackend::new(
+        config.db_path.clone(),
+    )));
+    let parts = storage
+        .open(config.store_name())
+        .map_err(|error| format!("初始化存储失败：{error}"))?;
+    let sessions = parts.sessions;
+    let events = parts.events;
+    let maintenance = parts.maintenance;
 
     // 插件宿主（可选）：启动失败只告警，服务继续以内置工具运行。
     let plugins = start_plugin_host(&config, Arc::clone(&tools)).await;

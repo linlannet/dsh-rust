@@ -14,15 +14,6 @@ pub enum ModelChoice {
     DeepSeek,
 }
 
-/// 存储选择。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StoreKind {
-    /// SQLite 文件库（默认）。
-    Sqlite,
-    /// 进程内存储，作为持久化回滚通道。
-    Memory,
-}
-
 /// 运行时配置。
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -42,8 +33,8 @@ pub struct Config {
     pub workspace_root: PathBuf,
     /// 单文件读取上限。
     pub read_file_max_bytes: usize,
-    /// 存储选择。
-    pub store_kind: StoreKind,
+    /// 存储后端名（`DSH_STORE`，由注册表解析）。
+    pub store: String,
     /// 数据库文件路径。
     pub db_path: PathBuf,
     /// 单 run SSE 字节预算。
@@ -136,15 +127,13 @@ impl Config {
         if read_file_max_bytes == 0 {
             return Err("DSH_READ_FILE_MAX_BYTES must be greater than zero".to_owned());
         }
-        let store_kind = match env_or("DSH_STORE", "sqlite").as_str() {
-            "sqlite" => StoreKind::Sqlite,
-            "memory" => StoreKind::Memory,
-            other => {
-                return Err(format!(
-                    "unsupported DSH_STORE: {other} (expected sqlite or memory)"
-                ));
-            }
-        };
+        let store = env_or("DSH_STORE", "sqlite");
+        if !dsh_infra::builtin_storage_names().contains(&store.as_str()) {
+            return Err(format!(
+                "unsupported DSH_STORE: {store} (available: {})",
+                dsh_infra::builtin_storage_names().join(", ")
+            ));
+        }
         let db_path = overrides
             .db_path
             .clone()
@@ -241,7 +230,7 @@ impl Config {
                 .map(PathBuf::from)
                 .unwrap_or_else(|_| std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))),
             read_file_max_bytes,
-            store_kind,
+            store,
             db_path,
             stream_budget_bytes,
             deepseek_api_key: std::env::var("DEEPSEEK_API_KEY").ok(),
@@ -293,18 +282,16 @@ impl Config {
     }
 
     /// 存储名称，用于启动日志。
-    pub fn store_name(&self) -> &'static str {
-        match self.store_kind {
-            StoreKind::Sqlite => "sqlite",
-            StoreKind::Memory => "memory",
-        }
+    pub fn store_name(&self) -> &str {
+        &self.store
     }
 
     /// 启动日志中的数据库标识；内存模式不落盘。
     pub fn db_label(&self) -> String {
-        match self.store_kind {
-            StoreKind::Sqlite => self.db_path.display().to_string(),
-            StoreKind::Memory => "<memory>".to_owned(),
+        if self.store == "sqlite" {
+            self.db_path.display().to_string()
+        } else {
+            "<memory>".to_owned()
         }
     }
 }

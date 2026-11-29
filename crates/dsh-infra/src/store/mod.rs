@@ -11,11 +11,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use dsh_types::{Error, ErrorCode};
 use rusqlite::Connection;
 
+mod backend;
 mod event_log;
 pub mod maintenance;
 mod migration;
 mod session;
 
+pub use backend::{
+    MemoryBackend, SqliteBackend, StorageBackend, StorageParts, StorageRegistry,
+    builtin_storage_names,
+};
 pub use event_log::SqliteEventLog;
 pub use maintenance::{
     ArchivedEvent, CleanupReport, EventMaintenance, cutoff_rfc3339, default_archive_dir,
