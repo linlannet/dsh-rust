@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.api-key-remove.request",
+  "title": "ApiKeyRemoveRequest",
+  "description": "DELETE /api/harness/settings/api-keys 请求体；id 为 GET 列表返回的指纹。",
+  "type": "object",
+  "required": ["id"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 }
+  },
+  "additionalProperties": false
+}

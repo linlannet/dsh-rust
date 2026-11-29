@@ -420,7 +420,7 @@ async fn config_effective_returns_envelope() {
     assert_eq!(json["info"], "ok");
     let data = &json["data"];
     assert!(data["version"].is_string(), "{data}");
-    assert_eq!(data["contractVersion"], "1.0.0-draft.1");
+    assert_eq!(data["contractVersion"], "1.0.0");
     assert_eq!(data["runtime"], "dsh-rust");
     assert!(data["capabilities"].is_array(), "{data}");
 }

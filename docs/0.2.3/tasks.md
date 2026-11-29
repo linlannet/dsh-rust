@@ -1,6 +1,6 @@
 # DeepSeek Harness Rust v0.2.3 任务清单：桌面接入 + 能力补全
 
-> 依赖：0.2.2 ｜ 覆盖：`spec.md` §2–§8（验收 A1–A23）｜ 状态：P1–P15 已完成，其余待办
+> 依赖：0.2.2 ｜ 覆盖：`spec.md` §2–§8（验收 A1–A23）｜ 状态：P1–P16 已完成，其余待办
 >
 > **范围声明**：本版吸收原 0.2.4 与「后续」的全部已知范围——审批矩阵、人工介入、完整鉴权、多租户、事件治理、可插拔存储、插件安全、宿主多实例/热重载、会话导出审计、插件事件流扩展、契约冻结 1.0.0。不再保留独立的 0.2.4 / 后续版本。
 >
@@ -25,7 +25,7 @@
 | P13 | 插件安全（签名/沙箱/权限声明） | A20 通过 | 已完成 |
 | P14 | 宿主多实例/容器隔离 + 热重载细粒度 | A21 通过 | 已完成 |
 | P15 | 插件事件流扩展（session_event + SSE） | A22 通过 | 已完成 |
-| P16 | 契约冻结（全量 fixture + `CONTRACT_VERSION`→1.0.0） | A23 通过 | 待办 |
+| P16 | 契约冻结（全量 fixture + `CONTRACT_VERSION`→1.0.0） | A23 通过 | 已完成 |
 | P17 | 文档、README、全量回归 + 两仓协同发布 | A9 与门禁全绿 | 待办 |
 
 > **并行提示**：P6 已完成可先行联调；P9（鉴权）/P10（多租户）是横切关注点，建议在 P2 骨架后尽早插入，避免后续端点返工；P11–P15 相对独立可并行；P16 必须等 P1–P15 全绿后收口；P17 最后，且需等 `dsh-desktop` 协同变更合入。
@@ -186,10 +186,12 @@
 
 ## P16 契约冻结 1.0.0
 
-- [ ] P1–P15 全部新增契约（桌面兼容、审批/提问、插件事件扩展）录制全量 fixtures 并通过 `validate.mjs` + `contract_replay.rs`
-- [ ] `CONTRACT_VERSION` 从 `1.0.0-draft.1` 升为 `1.0.0`（`dsh-types` + ready 行 + `/health` + `config/effective` 同步）
-- [ ] 既有 schema/字段不变、原生端点双轨并存的回归断言；验收：0.2.1/0.2.2 契约测试全绿
-- [ ] 升版为收口动作：P1–P15 全绿 + 门禁全绿后方可执行；升版前不发版
+> **已完成。** `CONTRACT_VERSION`、`contracts/VERSION`、`fixtures/index.json`、OpenAPI `info.version` 统一为 `1.0.0`；新增审计/导出/API Key/插件重载 schema 与 fixtures，`validate.mjs`、`generate-openapi --check`、`contract_replay.rs` 全绿。
+
+- [x] P1–P15 全部新增契约（桌面兼容、审批/提问、插件事件扩展）录制全量 fixtures 并通过 `validate.mjs` + `contract_replay.rs`
+- [x] `CONTRACT_VERSION` 从 `1.0.0-draft.1` 升为 `1.0.0`（`dsh-types` + ready 行 + `/health` + `config/effective` 同步）
+- [x] 既有 schema/字段不变、原生端点双轨并存的回归断言；验收：0.2.1/0.2.2 契约测试全绿
+- [x] 升版为收口动作：P1–P15 全绿 + 门禁全绿后方可执行；升版前不发版
 
 ## P17 文档与回归
 

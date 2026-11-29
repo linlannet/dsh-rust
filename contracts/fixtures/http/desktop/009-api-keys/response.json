@@ -1,0 +1,20 @@
+{
+  "code": "00000",
+  "info": "ok",
+  "data": [
+    {
+      "id": "fp-8f14e45fceea167a",
+      "hint": "sk-d***9f2a",
+      "tenant": "default",
+      "source": "env",
+      "createdAt": "2026-11-29T00:00:00Z"
+    },
+    {
+      "id": "fp-c9f0f895fb98ab91",
+      "hint": "sk-t***b771",
+      "tenant": "tenant-a",
+      "source": "managed",
+      "createdAt": "2026-11-29T01:00:00Z"
+    }
+  ]
+}

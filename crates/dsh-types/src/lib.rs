@@ -28,5 +28,5 @@ pub use session_event::{SessionEvent, event_type};
 pub use time::{format_rfc3339, now_rfc3339};
 pub use tool::{ASK_USER_QUESTION_TOOL, JsonSchema, JsonValue, ToolCallRequest, ToolDescriptor};
 
-/// 当前契约草案版本，需与 `contracts/VERSION` 保持一致。
-pub const CONTRACT_VERSION: &str = "1.0.0-draft.1";
+/// 当前契约版本，需与 `contracts/VERSION` 保持一致。
+pub const CONTRACT_VERSION: &str = "1.0.0";

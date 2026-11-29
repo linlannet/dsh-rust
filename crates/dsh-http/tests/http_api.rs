@@ -166,7 +166,7 @@ async fn health_returns_version_and_contract() {
     let json: Value = serde_json::from_slice(&bytes).expect("json");
     assert_eq!(json["status"], "ok");
     assert_eq!(json["version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(json["contractVersion"], "1.0.0-draft.1");
+    assert_eq!(json["contractVersion"], "1.0.0");
 }
 
 #[tokio::test]

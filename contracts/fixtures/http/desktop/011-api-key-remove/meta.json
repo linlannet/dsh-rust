@@ -1,0 +1,17 @@
+{
+  "scenario": "http/desktop/011-api-key-remove",
+  "contracts": {
+    "request": "v1/http/api-key-remove.request.schema.json",
+    "response": "v1/http/desktop/envelope.schema.json"
+  },
+  "origin": "handwritten-sample",
+  "recorded": false,
+  "capturedAt": null,
+  "source": {
+    "repo": null,
+    "commit": null,
+    "endpoint": "DELETE /api/harness/settings/api-keys"
+  },
+  "normalized": ["id"],
+  "redacted": ["apiKey", "authorization"]
+}

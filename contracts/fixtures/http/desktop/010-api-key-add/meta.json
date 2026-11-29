@@ -1,0 +1,17 @@
+{
+  "scenario": "http/desktop/010-api-key-add",
+  "contracts": {
+    "request": "v1/http/api-key-add.request.schema.json",
+    "response": "v1/http/desktop/api-key.response.schema.json"
+  },
+  "origin": "handwritten-sample",
+  "recorded": false,
+  "capturedAt": null,
+  "source": {
+    "repo": null,
+    "commit": null,
+    "endpoint": "POST /api/harness/settings/api-keys"
+  },
+  "normalized": ["id", "hint", "createdAt"],
+  "redacted": ["key", "apiKey", "authorization"]
+}

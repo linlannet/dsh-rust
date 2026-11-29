@@ -18,7 +18,7 @@ const content = `# 生成物，请勿手改。
 openapi: 3.1.0
 info:
   title: DSH v1 HTTP API
-  version: 1.0.0-draft.1
+  version: 1.0.0
   description: Generated from schemas and the runtime route table.
 paths:
   /health:
@@ -127,6 +127,62 @@ paths:
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/Unavailable' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/sessions/{sessionId}/export:
+    get:
+      operationId: sessionExport
+      description: 导出会话事件流；format=jsonl（默认）或 text，受租户隔离约束。
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { $ref: './common/identifiers.schema.json#/$defs/id' }
+        - name: format
+          in: query
+          required: false
+          schema: { type: string, enum: [jsonl, text], default: jsonl }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100000, default: 10000 }
+      responses:
+        '200':
+          description: Session event export
+          content:
+            application/x-ndjson:
+              schema: { type: string }
+            text/plain:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/audit/sessions:
+    get:
+      operationId: auditSessions
+      description: 只读分页审计视图；按更新时间范围过滤，受租户隔离约束。
+      parameters:
+        - name: from
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          required: false
+          schema: { type: string, format: date-time }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 500, default: 50 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Audit session page
+          content:
+            application/json:
+              schema: { $ref: './http/audit-sessions.response.schema.json' }
         '401': { $ref: '#/components/responses/Unauthorized' }
   /api/harness/console/sessions:
     get:
@@ -412,6 +468,20 @@ paths:
               schema: { $ref: './http/desktop/envelope.schema.json' }
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/harness/plugins/{pluginId}/reload:
+    post:
+      operationId: pluginReload
+      description: 单插件热重载：停用 → 重新加载清单 → 激活，不重启宿主；需管理 token 或回环访问。
+      parameters: [{ name: pluginId, in: path, required: true, schema: { type: string, minLength: 1 } }]
+      responses:
+        '200':
+          description: Reloaded plugin
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/harness-plugin.response.schema.json' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /api/harness/plugins/{pluginId}/uninstall:
     post:
       operationId: pluginUninstall
@@ -639,6 +709,50 @@ paths:
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/harness/settings/api-keys:
+    get:
+      operationId: apiKeyList
+      description: 读取脱敏 API Key 列表；需管理 token 或回环访问，永不回显原始 key。
+      responses:
+        '200':
+          description: Masked API keys
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/api-keys.response.schema.json' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      operationId: apiKeyAdd
+      description: 新增 API Key（key[:tenant] 语义），返回脱敏视图。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: './http/api-key-add.request.schema.json' }
+      responses:
+        '200':
+          description: Added API key
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/api-key.response.schema.json' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    delete:
+      operationId: apiKeyRemove
+      description: 按指纹删除 API Key；未知指纹返回 A0404。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: './http/api-key-remove.request.schema.json' }
+      responses:
+        '200':
+          description: Removed API key
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/envelope.schema.json' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
 security:
   - ApiKeyAuth: []
   - BearerAuth: []

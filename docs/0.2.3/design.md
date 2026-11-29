@@ -457,6 +457,13 @@ runner 在重复调用检查后、工具查找前增加分支：`call.name == as
 - 升版为**收口动作**（P16）：在 P1–P15 全部完成并门禁绿后执行；升版前不发版。
 - 既有 schema/字段保持不变，只新增；原生端点双轨并存，保证 0.2.1/0.2.2 客户端不破坏。
 
+**实现备注（P16，已落地）**
+
+- `CONTRACT_VERSION`、`contracts/VERSION`、`fixtures/index.json`、OpenAPI `info.version` 统一为 `1.0.0`；`/health`、`config/effective` 与 ready 行由同一常量输出。
+- 补齐 P9–P15 端点契约：`v1/http/desktop/api-key(.response|s).schema.json`、`v1/http/api-key-add.request.schema.json`、`api-key-remove.request.schema.json`、`v1/http/audit-sessions.response.schema.json`、`v1/http/desktop/harness-plugin.response.schema.json`。
+- 新增 fixtures：`http/desktop/009-api-keys`、`010-api-key-add`、`011-api-key-remove`、`012-audit-sessions`、`http/plugins/002-reload`、`persistence/003-plugin-events`；`contract_replay.rs` 覆盖插件事件回放。
+- OpenAPI 路由表补齐 `GET /api/sessions/{sessionId}/export`、`GET /api/audit/sessions`、`GET/POST/DELETE /api/harness/settings/api-keys`、`POST /api/harness/plugins/{pluginId}/reload`。
+
 ## 十三、部署与启动
 
 ### 13.1 External
@@ -499,7 +506,7 @@ dsh-runtime
 | P13 | 插件安全：签名校验、沙箱、权限声明 | A20 通过 | 已完成 |
 | P14 | 宿主多实例/容器隔离 + 热重载细粒度 | A21 通过 | 已完成 |
 | P15 | 插件事件流扩展（session_event + SSE） | A22 通过 | 已完成 |
-| P16 | 契约冻结：录制全量 fixture、`CONTRACT_VERSION` → `1.0.0` | A23 通过 | 待办 |
+| P16 | 契约冻结：录制全量 fixture、`CONTRACT_VERSION` → `1.0.0` | A23 通过 | 已完成 |
 | P17 | 文档、README、全量回归 + 两仓协同发布 | A9 与门禁全绿 | 待办 |
 
 > **并行性**：P6（sidecar）已完成，可先行联调；P2–P5（桌面接入）为一条链；P7–P8（审批/提问）共享挂起机制；P9–P10（鉴权/多租户）是横切关注点，建议在 P2 骨架后尽早插入（影响后续所有端点）；P11–P15（治理/存储/安全/宿主/事件）相对独立可并行；P16（契约冻结）必须在 P1–P15 全绿后收口；P17 最后。

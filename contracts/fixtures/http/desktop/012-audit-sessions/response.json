@@ -1,0 +1,18 @@
+{
+  "items": [
+    {
+      "sessionId": "agent-1",
+      "agentId": "agent-1",
+      "title": "会话审计示例",
+      "messageCount": 4,
+      "eventCount": 12,
+      "activeRunId": null,
+      "tenant": "default",
+      "createdAt": "2026-11-29T00:00:00Z",
+      "updatedAt": "2026-11-29T00:05:00Z"
+    }
+  ],
+  "total": 1,
+  "limit": 50,
+  "offset": 0
+}

@@ -6,7 +6,10 @@
 
 ### Added
 
-- 新增会话事件类型 `plugin_lifecycle`（`installed/activated/deactivated/reloaded/failed`）与 `plugin_tool_call`（`start/result`）；生命周期写入保留会话 `plugin-lifecycle`（不创建会话行），工具调用写入业务会话。新增 `v1/persistence/plugin-lifecycle.payload.schema.json`、`plugin-tool-call.payload.schema.json` 与 fixture `persistence/003-plugin-events`；`validate.mjs` 支持 `meta.contracts.payloads` 按事件类型校验载荷。
+- 新增 `v1/http/desktop/api-key.schema.json`、`api-key.response.schema.json`、`api-keys.response.schema.json` 与 `v1/http/api-key-add.request.schema.json`、`api-key-remove.request.schema.json`：API Key 管理端点契约（仅脱敏视图）。
+- 新增 `v1/http/audit-sessions.response.schema.json` 与 `v1/http/desktop/harness-plugin.response.schema.json`：审计分页与插件动作响应。
+- 新增 6 组 fixtures：API Key 列表/新增/删除（`http/desktop/009-api-keys`、`010-api-key-add`、`011-api-key-remove`）、审计分页（`http/desktop/012-audit-sessions`）、插件热重载（`http/plugins/002-reload`）、插件事件（`persistence/003-plugin-events`）。
+- 新增会话事件类型 `plugin_lifecycle`（`installed/activated/deactivated/reloaded/failed`）与 `plugin_tool_call`（`start/result`）；生命周期写入保留会话 `plugin-lifecycle`（不创建会话行），工具调用写入业务会话。新增 `v1/persistence/plugin-lifecycle.payload.schema.json`、`plugin-tool-call.payload.schema.json`；`validate.mjs` 支持 `meta.contracts.payloads` 按事件类型校验载荷。
 - 桌面 SSE profile 新增 `plugin_tool_call`（`{pluginId,toolName,toolCallId,phase,success}`）；原生 `sse::encode` 跳过该事件，0.2.2 的 4 类 SSE 事件序列不变。
 - 新增 `POST /api/harness/plugins/{pluginId}/reload`（单插件热重载）；插件宿主支持 `DSH_PLUGIN_HOST_INSTANCES` 实例池与 `DSH_PLUGIN_CONTAINER_MODE=none|process`。
 - 插件安全：新增可选清单（`plugin.json`/`manifest.json`）与 `permissions` 声明；`DSH_PLUGIN_REQUIRE_SIGNATURE`/`DSH_PLUGIN_VERIFY_KEYS`/`DSH_PLUGIN_ENFORCE_PERMISSIONS` 控制验签与权限强制；签名算法 HMAC-SHA256（0.2.3 无新增依赖）。
@@ -50,7 +53,19 @@
 - 除 `GET /api/harness/plugins` 的收口变更外，其余为纯增量：既有请求/响应字段、SSE 事件名与终态语义均未变更；新增端点不替换任何现有端点。
 - 原生 SSE 新增内部 `RunEvent::Started`，仅用于桌面 profile 的 `meta` 与 `agentId→runId` 登记；原生 `sse::encode` 跳过该事件，线上事件序列不变。
 - 新增内部事件 `RunEvent::PluginToolCall`：原生 `sse::encode` 跳过，仅桌面 profile 输出为 `plugin_tool_call`；`plugin_lifecycle` 仅落事件日志，不进 SSE。
-- 契约版本保持 `1.0.0-draft.1`，字段仍以 Java 基线录制结果为准。
+- 契约版本升为 `1.0.0`（2026-11-29 冻结）；字段与事件名在 1.x 内只增不改。
+
+## [1.0.0] - 2026-11-29
+
+### Added
+
+- 冻结 `contracts/v1`：P1–P15 全部新增 schema 与 fixtures 通过 `validate.mjs`、`generate-openapi --check` 与 `contract_replay.rs`。
+- 新增审计/导出/API Key/插件重载相关 schema 与 fixtures（见 Unreleased Added）。
+
+### Changed
+
+- `CONTRACT_VERSION`、`contracts/VERSION`、`fixtures/index.json` 与 OpenAPI `info.version` 统一升为 `1.0.0`；`/health`、`/api/harness/config/effective` 与 ready 行同步。
+- 既有 `contracts/v1` schema/字段未修改，仅新增；原生 0.2.1/0.2.2 端点与 SSE 事件保持双轨。
 
 ## [1.0.0-draft.1] - 2026-11-27
 

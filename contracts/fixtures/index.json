@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0-draft.1",
+  "version": "1.0.0",
   "cases": [
     {
       "id": "http.agent-message.001-basic",
@@ -286,6 +286,71 @@
         "desktop",
         "http",
         "questions"
+      ],
+      "appliesTo": [
+        "rust"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.desktop.009-api-keys",
+      "path": "http/desktop/009-api-keys",
+      "tags": [
+        "desktop",
+        "http",
+        "auth"
+      ],
+      "appliesTo": [
+        "rust"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.desktop.010-api-key-add",
+      "path": "http/desktop/010-api-key-add",
+      "tags": [
+        "desktop",
+        "http",
+        "auth"
+      ],
+      "appliesTo": [
+        "rust"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.desktop.011-api-key-remove",
+      "path": "http/desktop/011-api-key-remove",
+      "tags": [
+        "desktop",
+        "http",
+        "auth"
+      ],
+      "appliesTo": [
+        "rust"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.desktop.012-audit-sessions",
+      "path": "http/desktop/012-audit-sessions",
+      "tags": [
+        "desktop",
+        "http",
+        "audit"
+      ],
+      "appliesTo": [
+        "rust"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.plugins.002-reload",
+      "path": "http/plugins/002-reload",
+      "tags": [
+        "http",
+        "plugins",
+        "reload"
       ],
       "appliesTo": [
         "rust"
