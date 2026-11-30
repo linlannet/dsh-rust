@@ -6,12 +6,18 @@
 pub mod content;
 pub mod error;
 pub mod ids;
+pub mod plugin;
+pub mod session_event;
+pub mod time;
 pub mod tool;
 
 pub use content::ContentBlock;
 pub use error::{Error, ErrorCode};
 pub use ids::{AgentId, Id, IdError, RunId, SessionId, ToolCallId};
-pub use tool::{JsonSchema, ToolDescriptor};
+pub use plugin::{PluginId, PluginState, PluginStatus};
+pub use session_event::{SessionEvent, event_type};
+pub use time::{format_rfc3339, now_rfc3339};
+pub use tool::{JsonSchema, JsonValue, ToolCallRequest, ToolDescriptor};
 
 /// 当前契约草案版本，需与 `contracts/VERSION` 保持一致。
 pub const CONTRACT_VERSION: &str = "1.0.0-draft.1";

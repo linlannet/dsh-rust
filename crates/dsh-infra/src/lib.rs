@@ -1,8 +1,19 @@
 //! 基础设施适配器。
 //!
-//! 骨架阶段只提供内存会话仓库，让用例与测试先跑通。数据库、模型、
-//! 进程与 MCP 适配器后续按端口逐个加入。
+//! 提供内存与 SQLite 两种会话仓库、会话事件日志、运行事件日志、
+//! FakeModel、内置工具与文件沙箱；DeepSeek 适配器由 feature `deepseek` 开启。
 
 pub mod memory;
+pub mod model;
+pub mod sandbox;
+pub mod store;
+pub mod tools;
 
-pub use memory::InMemorySessionRepository;
+pub use memory::{InMemoryRunEventLog, InMemorySessionEventLog, InMemorySessionRepository};
+pub use model::{FakeModel, FakeScript};
+pub use sandbox::ReadFileSandbox;
+pub use store::{SqliteEventLog, SqliteSessionRepository, SqliteStore};
+pub use tools::{ClockTool, EchoTool, ReadFileTool};
+
+#[cfg(feature = "deepseek")]
+pub use model::DeepSeekModel;

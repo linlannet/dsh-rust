@@ -1,0 +1,17 @@
+{
+  "scenario": "plugin-host/004-host-crash",
+  "contracts": {
+    "envelope": "v1/plugin-host/envelope.schema.json"
+  },
+  "origin": "handwritten-sample",
+  "recorded": false,
+  "capturedAt": null,
+  "source": {
+    "repo": null,
+    "commit": null,
+    "endpoint": "stdio JSON-RPC"
+  },
+  "normalized": ["id", "tools/call arguments"],
+  "redacted": [],
+  "notes": "宿主收到 tools/call 后进程异常退出，不产生任何响应帧；Runtime 对该调用返回 unavailable，并按退避策略重启宿主。fixture 仅记录崩溃前最后一次交互。"
+}

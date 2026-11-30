@@ -10,7 +10,7 @@
 | frozen | 已随 tag 发布，只能做兼容新增 |
 | deprecated | 仍可用，计划在下一个大版本移除 |
 
-当前所有 schema 均为 `draft`，`fixtures` 中的样例标记为 `handwritten-sample`，尚未从 Java 基线录制。
+当前所有 schema 均为 `draft`；`fixtures` 中的样例标记为 `handwritten-sample` 或 `runtime-export`，尚未从 Java 基线录制。
 
 ## 目录
 

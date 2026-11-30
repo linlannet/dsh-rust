@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*", "apps/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.2"
 edition = "2024"
 license = "MIT"
 rust-version = "1.85"
@@ -14,6 +14,17 @@ dsh-domain = { path = "crates/dsh-domain" }
 dsh-case = { path = "crates/dsh-case" }
 dsh-http = { path = "crates/dsh-http" }
 dsh-infra = { path = "crates/dsh-infra" }
+dsh-plugin-host = { path = "crates/dsh-plugin-host" }
+
+axum = { version = "0.8", features = ["json"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "signal", "process", "io-util", "io-std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+futures-util = "0.3"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rusqlite = { version = "0.40", features = ["bundled"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

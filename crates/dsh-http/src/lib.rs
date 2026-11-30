@@ -1,9 +1,12 @@
 //! HTTP 与 SSE 接入层。
-//!
-//! 骨架阶段只固定路径与事件常量。Axum、Tokio 等具体选型留待依赖审查与基准，
-//! 不在此处提前绑定。
 
-/// 对外路由。
+pub mod dto;
+pub mod error;
+pub mod router;
+pub mod sse;
+pub mod trace;
+
+/// 对外路由常量。
 pub mod routes {
     /// 健康检查。
     pub const HEALTH: &str = "/health";
@@ -13,16 +16,22 @@ pub mod routes {
     pub const AGENT_STREAM: &str = "/api/agent/stream";
     /// 取消运行。
     pub const AGENT_CANCEL: &str = "/api/agent/cancel";
-    /// 安装插件。
+    /// 会话事件回放。
+    pub const SESSIONS_EVENTS: &str = "/api/sessions/{session_id}/events";
+    /// 安装并激活插件。
     pub const PLUGIN_INSTALL: &str = "/api/harness/plugins/install";
-    /// 激活插件。
-    pub const PLUGIN_ACTIVATE: &str = "/api/harness/plugins/activate";
-    /// 查询插件状态。
-    pub const PLUGIN_STATUS: &str = "/api/harness/plugins/status";
+    /// 列出插件状态。
+    pub const PLUGIN_LIST: &str = "/api/harness/plugins";
+    /// 停用插件。
+    pub const PLUGIN_DEACTIVATE: &str = "/api/harness/plugins/{plugin_id}/deactivate";
 }
 
 /// SSE 心跳注释行，不计入业务事件。
 pub const SSE_KEEPALIVE: &str = ":keepalive";
+
+pub use error::HttpError;
+pub use router::{AppState, build_router, serve};
+pub use sse::{RunEventStream, channel, sse_response, sse_response_with_budget};
 
 #[cfg(test)]
 mod tests {
@@ -32,6 +41,8 @@ mod tests {
     fn routes_are_absolute() {
         assert!(routes::HEALTH.starts_with('/'));
         assert!(routes::AGENT_STREAM.starts_with("/api/"));
+        assert!(routes::SESSIONS_EVENTS.starts_with("/api/sessions/"));
+        assert!(routes::SESSIONS_EVENTS.ends_with("/events"));
         assert_eq!(SSE_KEEPALIVE, ":keepalive");
     }
 }
