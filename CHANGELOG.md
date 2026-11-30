@@ -8,7 +8,7 @@
 - 契约版本：1.0.0-draft.1（独立于产品版本）
 
 - **新增**：
-  - **插件宿主**：新增 workspace 成员 `dsh-plugin-host`，通过 stdio 上的换行分隔 JSON-RPC 2.0 驱动外部宿主进程；协议版本 `1.0.0`，握手校验 `protocolVersion` 并发送 `notifications/initialized`
+  - **插件宿主**：新增 workspace 成员 `dsh-plugin-host`，通过 stdio 上的换行分隔 JSON-RPC 2.0 驱动外部宿主进程；协议版本 `dsh-plugin-host/1`，握手校验 `protocolVersion` 并发送 `notifications/initialized`
   - **生命周期**：`plugin.install` → `plugin.activate` → `plugin.deactivate` → `plugin.status`；本地状态机 `installed/active/inactive/failed`，重复 `activate`/`deactivate` 幂等，`failed` 只能重新 `install` 恢复
   - **工具桥**：宿主工具以 `plugin__{pluginId}__{toolName}` 前缀注册进 `ToolRegistry`；停用即注销；同名冲突跳过并告警；单宿主在途上限 8（`Semaphore`）
   - **Hook**：`ToolHook` 端口 + `PluginHook`，PRE/POST 映射 `hooks/invoke`；超时（默认 2s）/故障 fail-open 为放行；`deny` 短路不执行工具、返回 `conflict`

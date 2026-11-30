@@ -73,13 +73,13 @@
 
 ## 5. 工具桥接与提示词
 
-> 依赖：4 ｜ 覆盖：spec §5.3、§5.5 ｜ 状态：待办
+> 依赖：4 ｜ 覆盖：spec §5.3、§5.5 ｜ 状态：已完成
 
-- [ ] `tool.rs`：`PluginTool` 实现 `Tool` 并覆写 `call_async`，命名 `plugin__{pluginId}__{toolName}`；验收：冲突工具跳过并 `warn`，不阻断其它注册
-- [ ] 结果映射：`content` 文本块拼接、`isError:true` → 失败、RPC error 按 `data.code` 映射；验收：单测覆盖三种形态
-- [ ] 超时与并发：`DSH_PLUGIN_TOOL_TIMEOUT_MS`、在途上限 8（`Semaphore`）、迟到响应丢弃；验收：超时返回 `timeout` 且 pending 清理
-- [ ] `prompts.rs`：`order` 排序 + 注册序稳定 + 单段 32 KiB/总量 128 KiB 截断；验收：单测覆盖排序与截断
-- [ ] 提示词注入：`dsh-case` 构造 `ModelRequest` 时插入首条 system 消息；验收：会话持久化消息不含 system
+- [x] `tool.rs`：`PluginTool` 实现 `Tool` 并覆写 `call_async`，命名 `plugin__{pluginId}__{toolName}`；验收：冲突工具跳过并 `warn`，不阻断其它注册
+- [x] 结果映射：`content` 文本块拼接、`isError:true` → 失败、RPC error 按 `data.code` 映射；验收：单测覆盖三种形态
+- [x] 超时与并发：`DSH_PLUGIN_TOOL_TIMEOUT_MS`、在途上限 8（`Semaphore`）、迟到响应丢弃；验收：超时返回 `timeout` 且 pending 清理
+- [x] `prompts.rs`：`order` 排序 + 注册序稳定 + 单段 32 KiB/总量 128 KiB 截断；验收：单测覆盖排序与截断
+- [x] 提示词注入：`dsh-case` 构造 `ModelRequest` 时插入首条 system 消息；验收：会话持久化消息不含 system
 
 ---
 

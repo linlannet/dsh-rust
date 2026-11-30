@@ -187,14 +187,15 @@ components:
     Unavailable:
       description: Dependency unavailable
       content: { application/json: { schema: { $ref: './common/error.schema.json' } } }
-`;
+`.replace(/\r\n/g, "\n");
 
 if (CHECK) {
   if (!existsSync(OUTPUT)) {
     console.error("openapi.yaml is missing; run node contracts/tools/generate-openapi.mjs");
     process.exit(1);
   }
-  const current = readFileSync(OUTPUT, "utf8");
+  // 统一换行符后再比较，避免 Windows 下 core.autocrlf 造成误报。
+  const current = readFileSync(OUTPUT, "utf8").replace(/\r\n/g, "\n");
   if (current !== content) {
     console.error("openapi.yaml is stale; run node contracts/tools/generate-openapi.mjs");
     process.exit(1);

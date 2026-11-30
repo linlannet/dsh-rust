@@ -6,7 +6,7 @@
 
 ## 一、亮点
 
-1. **插件宿主**：新增 `dsh-plugin-host`，用换行分隔 JSON-RPC 2.0 驱动外部宿主进程；协议版本 `1.0.0`，握手不匹配直接失败。
+1. **插件宿主**：新增 `dsh-plugin-host`，用换行分隔 JSON-RPC 2.0 驱动外部宿主进程；协议版本 `dsh-plugin-host/1`，握手不匹配直接失败。
 2. **生命周期**：`install → activate → deactivate`，重复调用幂等；`failed` 只能重新 `install` 恢复。
 3. **插件工具**：以 `plugin__{pluginId}__{toolName}` 前缀进入同一个 `ToolRegistry`，与内置工具一起被 ReAct 循环调用；停用立即注销。
 4. **Hook 裁决**：`PRE_TOOL_USE`/`POST_TOOL_USE` 可返回 `allow`/`block`/`deny`；`deny` 短路不执行工具，结果回填为 `conflict`。Hook 超时或宿主故障一律 fail-open。
@@ -60,7 +60,7 @@ curl -s -X POST http://127.0.0.1:8090/api/harness/plugins/demo/deactivate
 - `ToolRegistry::register` 由 `&mut self` 改为 `&self`；自定义工具注册代码可去掉多余的 `mut`。
 - `AppState` 新增 `plugins`、`plugin_admin_token`；未启用插件宿主时行为与 0.2.1 一致。
 - 新增 workspace 成员 `dsh-plugin-host`（依赖仅 `dsh-domain`、`dsh-types`）；不配置宿主命令即完全停用插件能力，可作为回滚开关。
-- 契约无变更：`contracts/v1` 的 schema/fixtures/openapi 与 0.2.1 相同。
+- 契约版本不变（`1.0.0-draft.1`）：既有字段与 SSE 事件未改动，仅新增插件相关 schema 与 4 组 fixtures，`openapi.yaml` 随路由表重生成。
 
 ## 四、已知限制
 

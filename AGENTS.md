@@ -34,7 +34,7 @@ Dependency direction: `http -> case -> domain -> types`; `infra -> domain`; `plu
 - Contract changes: schema + fixture first, then `dsh-types`, then `contracts/CHANGELOG.md`; regenerate openapi
 - New third-party dependency must be recorded in the current version's `docs/<version>/design.md` §4.1 before use
 - Plugin host conventions:
-  - Protocol: newline-delimited JSON-RPC 2.0 over stdio, `protocolVersion` `1.0.0`; method names in `contracts/v1/plugin-host/` are frozen for 0.2.2
+  - Protocol: newline-delimited JSON-RPC 2.0 over stdio, `protocolVersion` `dsh-plugin-host/1`; method names in `contracts/v1/plugin-host/` are frozen for 0.2.2
   - Host tools always register as `plugin__{pluginId}__{toolName}`; collisions are skipped with a warning
   - `Tool::call_async` defaults to `None`; only plugin tools override it. Never move built-in tools off the sync path
   - Hook failures, timeouts (2s) and host outages fail open (`allow`); `deny` short-circuits to `conflict`

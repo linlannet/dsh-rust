@@ -6,7 +6,7 @@
 
 ## 1. Highlights
 
-1. **Plugin host**: new `dsh-plugin-host` crate drives an external host process over newline-delimited JSON-RPC 2.0; protocol version `1.0.0`, handshake mismatch fails fast.
+1. **Plugin host**: new `dsh-plugin-host` crate drives an external host process over newline-delimited JSON-RPC 2.0; protocol version `dsh-plugin-host/1`, handshake mismatch fails fast.
 2. **Lifecycle**: `install → activate → deactivate`, idempotent on repeat; `failed` is recoverable only by reinstalling.
 3. **Plugin tools**: registered into the same `ToolRegistry` as `plugin__{pluginId}__{toolName}`, callable by the ReAct loop; unregistered immediately on deactivate.
 4. **Hooks**: `PRE_TOOL_USE` / `POST_TOOL_USE` may return `allow` / `block` / `deny`; `deny` short-circuits execution and the call is recorded as `conflict`. Hook timeouts and host failures fail open.
@@ -60,7 +60,7 @@ curl -s -X POST http://127.0.0.1:8090/api/harness/plugins/demo/deactivate
 - `ToolRegistry::register` now takes `&self` instead of `&mut self`; drop redundant `mut` in registration code.
 - `AppState` gains `plugins` and `plugin_admin_token`; behavior without a plugin host matches 0.2.1.
 - New workspace member `dsh-plugin-host` (depends only on `dsh-domain` and `dsh-types`); leaving the host command unset fully disables plugin support and is the rollback switch.
-- No contract changes: `contracts/v1` schemas, fixtures and openapi are identical to 0.2.1.
+- Contract version unchanged (`1.0.0-draft.1`): no existing fields or SSE events changed; only plugin-related schemas and 4 fixture groups were added, and `openapi.yaml` was regenerated from the route table.
 
 ## 4. Known limitations
 

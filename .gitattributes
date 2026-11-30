@@ -1,0 +1,2 @@
+# 生成物统一以 LF 检出，避免 Windows 下 generate-openapi.mjs --check 因换行符误报
+contracts/v1/openapi.yaml text eol=lf
