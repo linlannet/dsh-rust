@@ -535,9 +535,11 @@ async fn desktop_stream(
     request: DesktopStreamRequest,
 ) -> Response {
     let agent_id = request.agent_id.clone();
+    // 桌面契约：`sessionId = agentId`，首轮创建、后续复用同一会话。
+    let session_id = request.agent_id.clone();
     let run_request = RunRequest::with_content(
         request.agent_id,
-        None,
+        Some(session_id),
         vec![ContentBlock::text(request.message)],
     )
     .with_tenant(tenant);

@@ -1,18 +1,21 @@
-# dsh-rust v0.2.3 Release Notes (Draft)
+# dsh-rust v0.2.3 Release Notes (P17 Closure)
 
-> Status: **Draft** | P1–P8 complete, P9–P16 pending | Release date: TBD
+> Status: **P1–P17 complete (desktop Managed launch coordinated); release actions pending** | Release date: to be coordinated with `dsh-desktop` | Previous version: v0.2.2
 >
-> Previous version: v0.2.2 | Contract version: `1.0.0-draft.1` (frozen to `1.0.0` after P16)
+> Contract version: `1.0.0` (frozen in P16) | Product version: `0.2.3`
 >
-> Theme: **Grow a desktop-compatible surface without breaking the native contract, and complete approvals and human-in-the-loop questions.**
+> Theme: **Desktop access + capability completion** — grow a desktop-compatible surface without breaking the native contract, complete approvals and human-in-the-loop questions, authentication, multi-tenancy, event governance, pluggable storage and plugin security, and freeze the contract at `1.0.0`.
 
 ## 1. Highlights
 
-1. **Desktop compatibility layer**: `/api/harness/**` now uses a unified `{code,info,data}` envelope with A-coded errors, plus CORS, degraded markers and a desktop SSE profile. `dsh-desktop` can connect directly in External mode.
-2. **Dual contracts side by side**: `POST /api/agent/stream` accepts both the desktop body (`message`) and the native body (`content`), routed to the desktop profile or the 0.2.2 native event sequence respectively. Native contracts do not regress.
-3. **Sidecar hosting contract**: CLI flags, a single-line ready message on stdout, graceful SIGTERM shutdown and exit-code conventions, suitable for Tauri Managed mode.
-4. **Approval and policy matrix**: `ToolPolicy` supports wildcards and argument conditions. When `approve` matches, the run suspends until the desktop approves or rejects it; timeouts follow the configured action.
+1. **Desktop compatibility layer**: `/api/harness/**` now uses a unified `{code,info,data}` envelope with `A0xxx` error codes, plus CORS, an `X-DSH-Degraded` surface and a desktop SSE profile. `dsh-desktop` can connect in either External mode or via a Managed sidecar.
+2. **Dual contracts side by side**: the same `POST /api/agent/stream` accepts both the desktop body (`message`) and the native body (`content`), routed to the desktop event whitelist or the 0.2.2 native event sequence. Native contracts do not regress.
+3. **Sidecar hosting contract**: `--version/--help/--bind/--api-key/--data-dir`, a single-line ready message on stdout, graceful SIGTERM shutdown and exit-code conventions for Tauri Managed mode.
+4. **Approval and policy matrix**: `ToolPolicy` supports `*` wildcards and argument conditions. When `approve` matches, the run suspends until approved or rejected; timeouts follow the configured action.
 5. **Human-in-the-loop questions**: the model calls `ask_user_question`; the run suspends for an answer. Answer or skip both return as tool results so reasoning continues; timeouts skip automatically.
+6. **Authentication and multi-tenancy**: multiple API keys, `X-API-Key`/`Bearer` support, management endpoints and an unauthenticated allowlist; row-level `tenant_id` isolation for sessions, events and plugin configuration.
+7. **Long-running operation**: time-based event archiving/cleanup, JSONL session export and a read-only audit view; `sqlite`/`memory` storage backends are switchable.
+8. **Plugin governance**: manifest signature verification, permission and path checks, a host instance pool, per-plugin hot reload, and plugin lifecycle/tool-call events in the session event stream and desktop SSE.
 
 ## 2. New Capabilities
 
@@ -23,95 +26,179 @@
 | GET | `/api/harness/config/effective` | Version, contract version and capability set for desktop health checks |
 | GET | `/api/harness/console/sessions` | Session summaries (`limit/offset`) |
 | GET | `/api/harness/console/sessions/{id}/messages` | Projected conversation messages |
-| POST | `/api/agent/stream` | Desktop body routed to the desktop SSE profile |
+| POST | `/api/agent/stream` | Requests containing `message` use the desktop SSE profile |
 | POST | `/api/agent/{agentId}/cancel` | Cancel a run by `agentId` |
 | GET | `/api/harness/plugins` | Plugin list in desktop array shape |
-| POST | `/api/harness/plugins/{id}/activate|deactivate` | Plugin lifecycle mapping |
-| GET/POST | `/api/agent/workspaces**` | Workspace CRUD within the whitelist |
-| GET | `/api/harness/settings/models**` | Read-only model settings |
+| POST | `/api/harness/plugins/activate` | Activate a plugin |
+| POST | `/api/harness/plugins/{id}/enable｜disable｜reload｜deactivate｜uninstall` | Plugin lifecycle actions |
+| POST | `/api/harness/plugins/analyze-jar｜analyze-maven` | Plugin analysis (readable notice in this version) |
+| GET/POST | `/api/agent/workspaces` | List/create workspaces within the sandbox-root whitelist |
+| PATCH/DELETE | `/api/agent/workspaces/{name}` | Rename/delete a workspace |
+| GET/POST | `/api/harness/settings/models` | Read model settings; writes return `A0400` with a restart hint |
+| GET | `/api/harness/runtime/models` | Runtime available models |
+| GET | `/api/harness/channels/presets` | Channel presets (empty in this version) |
 
-Unmatched `/api/harness/*` requests return an empty payload with `X-DSH-Degraded: 1`; with `DSH_COMPAT_STRICT=1` they return 404 instead.
+Unmatched `/api/harness/*` requests return an empty payload with `X-DSH-Degraded: 1`; with `DSH_COMPAT_STRICT=1` they return 404. CORS allows `GET/POST/PUT/PATCH/DELETE/OPTIONS`, so desktop workspace rename works.
 
 ### 2.2 Approvals and Policies
 
 | Method | Path | Description |
 | --- | --- | --- |
-| GET | `/api/harness/approvals/runtime/pending` | Pending approvals |
+| GET | `/api/harness/approvals/runtime/pending` | Pending approvals (tenant-filtered) |
 | POST | `/api/harness/approvals/runtime/{id}/resolve` | Desktop path; `verdict=ALLOW_ONCE｜ALLOW_SESSION｜DENY｜CANCEL` |
-| POST | `/api/harness/approvals/{id}/approve|reject` | Design path; `approve` may carry modified arguments |
-| GET/PUT | `/api/harness/settings/policies` | Read or replace the in-memory policy |
+| POST | `/api/harness/approvals/{id}/approve｜reject` | Design path; `approve` may carry modified arguments |
+| GET/PUT | `/api/harness/settings/policies` | Read/replace tool policy (admin token or loopback) |
 
-- Decision chain: PRE Hook short-circuit → policy → tool execution → POST Hook.
-- With no policy configured, `default=allow` and behavior matches 0.2.2.
-- Approval timeout defaults to `deny` and is configurable; pending approvals are rejected on shutdown.
+- Decision chain: PRE Hook short-circuit → policy (`allow`/`deny`/`approve`) → tool execution → POST Hook.
+- With no policy configured, `default=allow`, matching 0.2.2 behavior.
+- Approval timeout defaults to `deny`; on shutdown all in-flight approvals are denied so runs cannot hang.
 
 ### 2.3 Human-in-the-loop Questions
 
 | Method | Path | Description |
 | --- | --- | --- |
 | GET | `/api/harness/questions/runtime/pending` | Pending questions |
-| POST | `/api/harness/questions/runtime/{id}/answer` | Desktop path; submit `answers` |
-| POST | `/api/harness/questions/{id}/answer|skip` | Design paths |
+| POST | `/api/harness/questions/runtime/{id}/answer` | Desktop path; submit answers |
+| POST | `/api/harness/questions/{id}/answer｜skip` | Design path |
 
 - Triggered by the built-in `ask_user_question` tool; the run suspends and emits `QuestionAsked`.
 - The desktop SSE profile adds a `question` event; native `sse::encode` skips it.
-- Answer and skip are successful tool results and the run continues; timeouts act as skip, cancellation ends the run.
+- Answer/skip both return as successful tool results so the run continues; timeout skips, cancellation terminates.
 
 ### 2.4 Sidecar Hosting
 
-- `--version` / `--help` / `--bind` / `--api-key` / `--data-dir`; unknown flags produce a Chinese error and `exit 2`.
-- After binding, a single-line JSON ready message is written to stdout; logs go to stderr.
-- Graceful SIGTERM shutdown; configuration/bind errors exit 1, normal shutdown exits 0.
-- Unix `sidecar-smoke`: spawn → ready → `/health` → SIGTERM → exit 0.
+- `--version` / `--help` / `--bind` / `--api-key` / `--data-dir`; unknown flags print a Chinese error and `exit 2`.
+- After binding, stdout prints a single-line JSON ready message; logs go to stderr.
+- Graceful SIGTERM shutdown; configuration/bind errors `exit 1`, normal shutdown `exit 0`.
+- Unix `sidecar-smoke`: spawn → ready → auth 401/200 → SIGTERM → exit 0 with no orphan processes.
+- Desktop 0.2.3 coordination: Managed mode still launches the Java JAR by default (connectors / EMIS / bots / digital humans come from dsh-java); set `DSH_AGENT_RUNTIME=rust` / `DSH_RUST_BIN` to opt into this sidecar, and the desktop falls back to Rust when Java is unavailable. Releases bundle `resources/agent/dsh-runtime`.
 
-### 2.5 New Configuration
+### 2.5 Authentication and Multi-tenancy
+
+| Method | Path | Description |
+| --- | --- | --- |
+| GET | `/api/harness/settings/api-keys` | List key metadata (masked hints and fingerprints only) |
+| POST | `/api/harness/settings/api-keys` | Add a key |
+| DELETE | `/api/harness/settings/api-keys` | Delete a key by fingerprint |
+
+- `DSH_API_KEY` / `DSH_API_KEYS` / `DSH_API_KEYS_FILE` support multiple keys and `key[:tenant]` mapping; both `X-API-Key` and `Authorization: Bearer` work.
+- Unauthenticated allowlist: `GET /health` and `GET /api/harness/config/effective`; when no key is configured, behavior matches 0.2.2.
+- `X-Tenant-Id` selects the tenant (default `default`); sessions, events and plugin configuration are isolated by `tenant_id`; cross-tenant access is treated as not found.
+
+### 2.6 Event Governance, Export and Audit
+
+| Method | Path | Description |
+| --- | --- | --- |
+| GET | `/api/sessions/{sessionId}/events` | Replay by `seq` with pagination |
+| GET | `/api/sessions/{sessionId}/export` | Export as JSONL |
+| GET | `/api/audit/sessions` | Read-only audit view (paginated) |
+
+- `DSH_EVENT_RETENTION_DAYS` archives expired events to `<tenant>/<YYYY-MM-DD>.jsonl` before cleanup; in-flight runs are re-checked before deletion.
+- `DSH_EVENT_ARCHIVE_BEFORE_CLEAN` controls whether archiving happens before cleanup.
+
+### 2.7 Pluggable Storage
+
+- `DSH_STORE=sqlite｜memory`; `DSH_DB_PATH` sets the SQLite file, `memory` is the rollback path.
+- `SessionRepository` / `EventLog` enforce tenant and archive logic behind backend traits; adding a backend only requires implementing the ports.
+
+### 2.8 Plugin Security, Host Pool and Hot Reload
+
+- Manifest HMAC-SHA256 verification (`DSH_PLUGIN_REQUIRE_SIGNATURE` + `DSH_PLUGIN_VERIFY_KEYS`), permission declarations and a `sourcePath` allowlist.
+- `DSH_PLUGIN_HOST_INSTANCES` enables a host instance pool routing by plugin hash; `DSH_PLUGIN_CONTAINER_MODE=process` runs one child process per instance (`docker` is reserved but not implemented).
+- `POST /api/harness/plugins/{id}/reload` reloads a single plugin without disturbing other in-flight calls.
+- Plugin lifecycle and tool calls are written to the session event stream (`plugin_lifecycle` / `plugin_tool_call`) and emitted on desktop SSE.
+
+### 2.9 Contract Freeze
+
+- `CONTRACT_VERSION`, `contracts/VERSION`, `fixtures/index.json` and OpenAPI `info.version` are all `1.0.0`.
+- Existing `contracts/v1` schemas/fields are unchanged; new capabilities are additive; native endpoints remain on the original track.
+- Contract stats: **65 schemas / 149 refs / 28 fixtures / 0 warnings**.
+
+### 2.10 New Configuration
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `DSH_API_KEY` | empty (no auth) | Compatibility-surface key; accepts `X-API-Key` and `Authorization: Bearer` |
-| `DSH_CORS_ORIGINS` | Tauri/localhost list | Allowed origins |
-| `DSH_COMPAT_STRICT` | `0` | Disable the `/api/harness` fallback |
-| `DSH_TOOL_POLICY` | empty | Path to the tool policy JSON file |
-| `DSH_APPROVAL_TIMEOUT_S` | `300` | Approval/question wait timeout; `0` is invalid |
-| `DSH_APPROVAL_ON_TIMEOUT` | `deny` | Approval timeout action: `allow｜deny` |
+| `DSH_API_KEY` | empty | Single access key; enables authentication when set |
+| `DSH_API_KEYS` | empty | Comma-separated keys, `key[:tenant]` supported |
+| `DSH_API_KEYS_FILE` | empty | Key file (one `key[:tenant]` per line, comments allowed) |
+| `DSH_DEFAULT_TENANT` | `default` | Tenant used when none is reported |
+| `DSH_CORS_ORIGINS` | empty (echo) | Allowed origins |
+| `DSH_COMPAT_STRICT` | `0` | Disable `/api/harness` fallback and return 404 |
+| `DSH_TOOL_POLICY` | empty | Tool policy JSON file path |
+| `DSH_APPROVAL_TIMEOUT_S` | `300` | Approval/question wait timeout; must be greater than 0 |
+| `DSH_APPROVAL_ON_TIMEOUT` | `deny` | Timeout action: `allow｜deny` |
+| `DSH_EVENT_RETENTION_DAYS` | `0` | Event retention in days; 0 disables cleanup |
+| `DSH_EVENT_ARCHIVE_BEFORE_CLEAN` | `1` | Archive before cleanup |
+| `DSH_EVENT_ARCHIVE_DIR` | `./data/archive` | Archive directory |
+| `DSH_PLUGIN_REQUIRE_SIGNATURE` | `0` | Require manifest signature verification |
+| `DSH_PLUGIN_VERIFY_KEYS` | empty | Verification keys (comma-separated) |
+| `DSH_PLUGIN_ENFORCE_PERMISSIONS` | `0` | Enforce plugin permission declarations |
+| `DSH_PLUGIN_HOST_INSTANCES` | `1` | Number of host instances (at least 1) |
+| `DSH_PLUGIN_CONTAINER_MODE` | `process` | `none｜process` (`docker` not implemented) |
 
-## 3. Behavior Changes and Upgrade Guide
+## 3. P17 Closure Work
 
-- **Breaking change**: `GET /api/harness/plugins` changed from the 0.2.2 `{plugins,hostAvailable}` object to the desktop array envelope `data: HarnessPlugin[]`.
-- Native plugin management endpoints (`/api/harness/plugins/install`, etc.) keep the 0.2.2 contract and are not enveloped.
-- The native SSE event sequence is unchanged; `approval`/`question` appear only in the desktop profile.
-- With no `DSH_TOOL_POLICY`, approvals are disabled and existing tool calls behave as before.
-- With no `DSH_API_KEY`, authentication is not enforced, so External mode works out of the box.
+### 3.1 Documentation and Release Surface
 
-## 4. Contracts and Compatibility
+- Refreshed `README.md` / `README.en.md`, `AGENTS.md` and `llms.txt` for the 0.2.3 capability surface and configuration.
+- Completed the `docs/0.2.3/` release notes (Chinese and English) and development notes; this document records the P17 closure conclusion.
 
-- Added desktop envelope/DTO, approval, policy and question schemas; `v1/openapi.yaml` regenerated.
-- Current contract stats: **56 schemas / 115 refs / 22 fixtures / 0 warnings**.
-- Native 0.2.1/0.2.2 contract cases remain green.
-- `contractVersion` stays `1.0.0-draft.1` and will be frozen to `1.0.0` after P16.
+### 3.2 Joint Endpoint Debugging with dsh-java
 
-## 5. Verification
+An OpenAI-compatible mock model (`127.0.0.1:28080`) was used while running dsh-rust (`8091`, FakeModel + memory) and dsh-java (`8092`, standalone + H2) side by side. Health, config, sessions, messages, SSE, cancellation, plugins, approvals, workspaces and authentication surfaces were compared endpoint by endpoint.
+
+**Two defects found and fixed:**
+
+1. **Desktop conversations did not reuse sessions by `agentId`**: the desktop stream path passed an empty `session_id`, so every turn with the same `agentId` created a new session and history could not continue, violating spec A5. It now uses `sessionId = agentId`, with an integration test asserting one session across two turns.
+2. **CORS preflight lacked `PATCH`**: desktop workspace rename calls `PATCH /api/agent/workspaces/{name}`, but `Access-Control-Allow-Methods` did not include `PATCH`, so WebView preflight would be blocked. `PATCH` is now allowed.
+
+**Implementation-specific differences (intentional, non-blocking for the desktop):**
+
+| Item | dsh-rust | dsh-java |
+| --- | --- | --- |
+| `GET /health` | 200 with product and contract versions | Path not provided |
+| Native `POST /api/agent/message` | Native `content[]`, no envelope | `message` string with envelope |
+| Plugin page | Degrades to `A0503` without a host | Java-native plugins manageable |
+| Model writes | `A0400` with a restart hint | Runtime save supported |
+| Workspaces | Directories under the sandbox root | Dedicated `./workspaces` |
+| Cancel unknown agent | `A0404/404` | `00000` idempotent |
+
+The desktop only relies on streaming with the `message` body and the `/api/harness/**` envelope, so these differences do not block External or Managed access.
+
+### 3.3 Verification Results
 
 | Gate | Result |
 | --- | --- |
 | `cargo fmt --all -- --check` | Pass |
-| `cargo clippy --workspace --all-targets -- -D warnings` | Pass |
-| `cargo test --workspace` | **214 passed / 0 failed** |
-| `node contracts/tools/validate.mjs` | 56 schemas / 115 refs / 22 fixtures / 0 warnings |
+| `cargo clippy --workspace --all-targets --all-features -- -D warnings` | Pass |
+| `cargo test --workspace --all-features` | **272 passed / 0 failed** |
+| `node contracts/tools/validate.mjs` | **65 schemas / 149 refs / 28 fixtures / 0 warnings** |
 | `node contracts/tools/generate-openapi.mjs --check` | No diff |
-| `sidecar-smoke` (Unix) | Pass |
+| `sidecar-smoke` (Unix) | spawn → ready → 401/200 → SIGTERM → exit 0 |
+| Layering check | `dsh-domain` has no tokio/axum/rusqlite |
+| Endpoint debugging | Health, sessions, SSE, tools, approvals and auth behave as expected |
 
-## 6. Known Limitations and Pending Work
+## 4. Behavior Changes and Upgrade Guide
 
-This draft covers P1–P8 only. The following remain:
+- **Breaking change**: `GET /api/harness/plugins` changed from the 0.2.2 `{plugins,hostAvailable}` object to the desktop array envelope `data: HarnessPlugin[]`.
+- Desktop stream `sessionId` now equals `agentId`; multiple turns with the same `agentId` reuse one session so history continues.
+- Native plugin management endpoints (`/api/harness/plugins/install`, etc.) keep the 0.2.2 contract without envelopes.
+- Native SSE event sequences are unchanged; `approval`/`question`/`plugin_tool_call` only appear in the desktop profile.
+- Without `DSH_TOOL_POLICY` no approvals are produced; without `DSH_API_KEY` no authentication is required, so External mode works out of the box.
+- Upgrade: replace the binary → keep `DSH_DB_PATH` (default `./data/dsh-rust.db`) → verify `/health.contractVersion = 1.0.0` → confirm session history and workspaces in the desktop client.
+- Release action: bump the product version `0.2.2 → 0.2.3`, sync `/health`, `config/effective` and README, and record all changes in `CHANGELOG.md`.
 
-- P9: Multi-key auth, API key management endpoints, complete Bearer allowlist.
-- P10: Row-level multi-tenant isolation and cross-tenant invisibility tests (only tenant context and base fields are done).
-- P11: Event archiving/cleanup, session export and audit.
-- P12: Pluggable storage backends.
-- P13: Plugin signing, sandboxing and permission declarations.
-- P14: Multi-instance/container isolation and fine-grained hot reload.
-- P15: Plugin event stream extension (`session_event` + SSE).
-- P16: Contract freeze `1.0.0` and full fixture replay.
-- P17: README/AGENTS updates, version bump `0.2.2 → 0.2.3`, English notes and `dsh-desktop` coordinated release confirmation.
-- Real DeepSeek integration has not been exercised; the desktop approval/question UI must be merged in the `dsh-desktop` repository.
+## 5. Contracts and Compatibility
+
+- Added desktop envelope/DTO, approval, policy, question, API key, plugin reload, audit/export and plugin event schemas; regenerated `v1/openapi.yaml`.
+- 0.2.1/0.2.2 native contract suites remain green; existing fields are unchanged and only additive changes were made.
+- `contractVersion` is frozen at `1.0.0`; `/health` and `config/effective` report it.
+
+## 6. Known Limitations
+
+- DeepSeek is not yet tested against a real model; FakeModel remains the default. Real models require `--features deepseek` and `DEEPSEEK_API_KEY`.
+- Desktop approval/question/multi-tenant UI must be merged in the `dsh-desktop` repository; this repository delivers the rust-side contracts and endpoints only.
+- Plugin signing uses a shared-key HMAC-SHA256 (no new dependency in this version), not a public-key trust chain; a distribution trust system would require replacement.
+- Container isolation ships `process` only; `docker` and other runtimes are reserved interfaces.
+- T2 advanced domains (digital humans, devices, A2A, collaboration, channels, bots, etc.) are degraded empty states, not real implementations.
+- Multi-tenancy is row-level isolation in one database; SQLite remains single-process, single-file, without cross-host shared storage.

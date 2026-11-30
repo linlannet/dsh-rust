@@ -11,7 +11,7 @@ use axum::response::Response;
 use crate::router::AppState;
 
 const ALLOW_HEADERS: &str = "Content-Type, Authorization, X-API-Key, X-Tenant-Id";
-const ALLOW_METHODS: &str = "GET, POST, PUT, DELETE, OPTIONS";
+const ALLOW_METHODS: &str = "GET, POST, PUT, PATCH, DELETE, OPTIONS";
 const MAX_AGE: &str = "86400";
 
 /// CORS 中间件：必须作为最外层（先于鉴权）注册，否则预检请求会被鉴权拦截。

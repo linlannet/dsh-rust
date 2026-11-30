@@ -2,30 +2,45 @@
 
 > 各版本详情见 `docs/<version>/release-v<version>-development-notes.md`；以下按 crate 与工程项记录变更。
 
-## 版本号：0.2.3（开发中）
+## 版本号：0.2.3
 - 更新日期：2026-11-29
-- 状态：P1–P8 已完成；P9–P17 待办
-- 详情：docs/0.2.3/spec.md、docs/0.2.3/design.md、docs/0.2.3/tasks.md
-- 契约版本：1.0.0-draft.1（独立于产品版本）
+- 状态：P1–P17 已完成（0.2.3 收口）
+- 详情：docs/0.2.3/spec.md、docs/0.2.3/design.md、docs/0.2.3/tasks.md、docs/0.2.3/release-notes-v0.2.3.md
+- 契约版本：1.0.0（独立于产品版本）
 
 - **新增**：
   - **桌面兼容层**：`/api/harness/**` 统一 `{code,info,data}` 信封与 A 编码错误、CORS、`X-DSH-Degraded` 降级；`config/effective`、会话列表/历史消息、桌面 SSE profile（`meta/chunk/step_break/tool_result/approval/question/done/error`）、按 `agentId` 取消、插件页、工作区与模型设置只读面
   - **Sidecar 托管契约**：CLI `--version/--help/--bind/--api-key/--data-dir`、stdout 单行 ready、SIGTERM 优雅关闭、退出码约定与 `sidecar-smoke`
   - **审批与权限矩阵**：`ToolPolicy`（`*` 通配、参数条件、默认 `allow`）、`ApprovalTicket` 挂起/恢复、`ApprovalRequired` 事件；`GET /api/harness/approvals/runtime/pending`、`POST .../runtime/{id}/resolve`（桌面路径）与 `.../{id}/approve|reject`（设计路径）、`GET/PUT /api/harness/settings/policies`
   - **人工介入**：模型调用 `ask_user_question` 触发 `QuestionAsked`；`GET /api/harness/questions/runtime/pending`、`POST .../runtime/{id}/answer`（桌面路径）与 `.../{id}/answer|skip`（设计路径）；回答/跳过作为工具结果让 run 继续，超时按跳过处理
-  - **配置**：`DSH_API_KEY`、`DSH_CORS_ORIGINS`、`DSH_COMPAT_STRICT`、`DSH_TOOL_POLICY`、`DSH_APPROVAL_TIMEOUT_S`、`DSH_APPROVAL_ON_TIMEOUT`
-  - **契约**：新增 desktop 信封/DTO、审批与提问 schema 及 fixtures；`v1/openapi.yaml` 同步再生成
-- **更新**：
+  - **完整鉴权**：多 Key（`DSH_API_KEY`/`DSH_API_KEYS`/`DSH_API_KEYS_FILE`，支持 `key[:tenant]`）、`X-API-Key` 与 `Authorization: Bearer` 双通道、`GET /health` 与 `GET /api/harness/config/effective` 免鉴权、`GET/POST/DELETE /api/harness/settings/api-keys`（仅返回掩码与指纹）
+  - **多租户**：`X-Tenant-Id`（缺省 `DSH_DEFAULT_TENANT`）行级隔离会话与事件，跨租户一律 `A0404`
+  - **事件治理与导出审计**：`DSH_EVENT_RETENTION_DAYS` 到期归档（`DSH_EVENT_ARCHIVE_DIR`）后清理、`GET /api/sessions/{id}/export`（JSONL）、`GET /api/audit/sessions` 只读分页
+  - **可插拔存储**：`StorageBackend`/`StorageRegistry`，`DSH_STORE=sqlite|memory` 功能等价
+  - **插件安全**：清单 HMAC-SHA256 验签（`DSH_PLUGIN_REQUIRE_SIGNATURE`/`DSH_PLUGIN_VERIFY_KEYS`）、权限声明与路径沙箱（`DSH_PLUGIN_ENFORCE_PERMISSIONS`）
+  - **宿主多实例与热重载**：`DSH_PLUGIN_HOST_INSTANCES` 实例池按插件稳定哈希路由、`DSH_PLUGIN_CONTAINER_MODE=process`、`POST /api/harness/plugins/{id}/reload` 单插件热重载
+  - **插件事件流**：`plugin_lifecycle`/`plugin_tool_call` 写入 session_event 并进入桌面 SSE
+  - **配置**：新增 `DSH_API_KEY`、`DSH_API_KEYS`、`DSH_API_KEYS_FILE`、`DSH_DEFAULT_TENANT`、`DSH_CORS_ORIGINS`、`DSH_COMPAT_STRICT`、`DSH_TOOL_POLICY`、`DSH_APPROVAL_TIMEOUT_S`、`DSH_APPROVAL_ON_TIMEOUT`、`DSH_EVENT_RETENTION_DAYS`、`DSH_EVENT_ARCHIVE_BEFORE_CLEAN`、`DSH_EVENT_ARCHIVE_DIR`、`DSH_PLUGIN_REQUIRE_SIGNATURE`、`DSH_PLUGIN_VERIFY_KEYS`、`DSH_PLUGIN_ENFORCE_PERMISSIONS`、`DSH_PLUGIN_HOST_INSTANCES`、`DSH_PLUGIN_CONTAINER_MODE`
+  - **契约冻结**：`CONTRACT_VERSION`、`contracts/VERSION`、`fixtures/index.json` 与 OpenAPI `info.version` 统一为 `1.0.0`
+- **更新与修复（P17 收口）**：
+  - 桌面流会话身份改为 `sessionId = agentId`，同 `agentId` 多轮复用同一会话（修复此前每轮新建会话、历史无法续接）
+  - CORS 允许方法补齐 `PATCH`，修复桌面重命名工作区预检被拦截
   - `RunRegistry` 挂起槽改为 `Approval`/`Question` 枚举，共用挂起/恢复与租户过滤；关闭时拒绝审批并跳过提问
   - runner 判定链：PRE Hook 短路 → 策略（allow/deny/approve）→ 工具执行 → POST Hook；`ask_user_question` 在工具执行前拦截
   - `GET /api/harness/plugins` 统一为桌面数组形态（`data: HarnessPlugin[]`）
+  - 产品版本 `0.2.2` → `0.2.3`，`/health`、ready 行与启动日志同步
+  - 与 dsh-java 完成端点联调（mock 模型 + 双服务对照），差异项按各自设计保留并记录于发布说明
 - **质量**：
-  - `cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 通过
-  - 契约校验 56 schema / 115 refs / 22 fixtures / 0 warnings；`generate-openapi.mjs --check` 无差异
+  - `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings` 通过
+  - `cargo test --workspace --all-features` 272 passed
+  - 契约校验 65 schema / 149 refs / 28 fixtures / 0 warnings；`generate-openapi.mjs --check` 无差异
+  - `sidecar-smoke`：spawn → ready → 鉴权 401/200 → SIGTERM → exit 0
 - **破坏性变更**：
   - `GET /api/harness/plugins` 响应由 0.2.2 的 `{plugins,hostAvailable}` 对象改为桌面数组信封
+  - 桌面流 `sessionId` 固定等于 `agentId`（此前每轮新建会话）
   - `AppState` 新增 `auth`/`cors_origins`/`compat_strict`/`workspace_root`/`policy` 等字段
-- **已知限制**：P9–P17 未完成（完整鉴权多 key、多租户行级隔离、事件治理、可插拔存储、插件安全、宿主多实例/热重载、插件事件流、契约冻结 1.0.0）；DeepSeek 仍未真实联调。
+  - 产品版本号提升为 `0.2.3`
+- **已知限制**：DeepSeek 仍未真实联调（FakeModel 为默认）；T2 高级域仅降级空态；插件签名为共享密钥 HMAC，容器隔离仅交付 `process`；桌面审批/提问 UI 与 Managed 拉起需在 `dsh-desktop` 仓库同版本合入。
 
 ## 版本号：0.2.2
 - 更新日期：2026-11-29

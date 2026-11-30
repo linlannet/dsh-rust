@@ -1,6 +1,6 @@
 # DeepSeek Harness Rust v0.2.3 任务清单：桌面接入 + 能力补全
 
-> 依赖：0.2.2 ｜ 覆盖：`spec.md` §2–§8（验收 A1–A23）｜ 状态：P1–P16 已完成，其余待办
+> 依赖：0.2.2 ｜ 覆盖：`spec.md` §2–§8（验收 A1–A23）｜ 状态：P1–P17 已完成（三仓协同收口）
 >
 > **范围声明**：本版吸收原 0.2.4 与「后续」的全部已知范围——审批矩阵、人工介入、完整鉴权、多租户、事件治理、可插拔存储、插件安全、宿主多实例/热重载、会话导出审计、插件事件流扩展、契约冻结 1.0.0。不再保留独立的 0.2.4 / 后续版本。
 >
@@ -26,9 +26,9 @@
 | P14 | 宿主多实例/容器隔离 + 热重载细粒度 | A21 通过 | 已完成 |
 | P15 | 插件事件流扩展（session_event + SSE） | A22 通过 | 已完成 |
 | P16 | 契约冻结（全量 fixture + `CONTRACT_VERSION`→1.0.0） | A23 通过 | 已完成 |
-| P17 | 文档、README、全量回归 + 两仓协同发布 | A9 与门禁全绿 | 待办 |
+| P17 | 文档、README、全量回归 + 两仓协同发布 | A9 与门禁全绿 | 已完成（三仓协同收口） |
 
-> **并行提示**：P6 已完成可先行联调；P9（鉴权）/P10（多租户）是横切关注点，建议在 P2 骨架后尽早插入，避免后续端点返工；P11–P15 相对独立可并行；P16 必须等 P1–P15 全绿后收口；P17 最后，且需等 `dsh-desktop` 协同变更合入。
+> **并行提示**：P6 已完成可先行联调；P9（鉴权）/P10（多租户）是横切关注点，建议在 P2 骨架后尽早插入，避免后续端点返工；P11–P15 相对独立可并行；P16 必须等 P1–P15 全绿后收口；P17 最后，且依赖 `dsh-desktop` 协同变更（已完成）。
 
 ---
 
@@ -195,12 +195,19 @@
 
 ## P17 文档与回归
 
-- [ ] `README.md`/`README.en.md`：新增「与 dsh-desktop 联用」章节（启动顺序、`DSH_AGENT_URL`、鉴权、能力边界）、完整配置表、路线图合并 0.2.3
+- [x] `README.md`/`README.en.md`：新增「与 dsh-desktop 联用」章节（启动顺序、`DSH_AGENT_URL`、鉴权、能力边界）、完整配置表、路线图合并 0.2.3
 - [x] `docs/0.2.3/`：补 `release-notes-v0.2.3.md`（含英文版）与 `release-v0.2.3-development-notes.md`
-- [ ] `AGENTS.md`/`llms.txt`：补充兼容面约定、双契约分流、事件白名单、`/api/harness` 兜底范围、新增能力的分层约束
-- [ ] 版本号 `0.2.2` → `0.2.3`；`/health` 与 `config/effective` 同步（P16 已升 contractVersion）
-- [ ] `CHANGELOG.md` 记录本版全部变更
-- [ ] 与 `dsh-desktop` 协同发布确认（Managed 拉起 + 审批/提问 UI 合入）
+- [x] `AGENTS.md`/`llms.txt`：补充兼容面约定、双契约分流、事件白名单、`/api/harness` 兜底范围、新增能力的分层约束
+- [x] 版本号 `0.2.2` → `0.2.3`；`/health` 与 `config/effective` 同步（P16 已升 contractVersion）
+- [x] `CHANGELOG.md` 记录本版全部变更
+- [x] 端点联调：与 dsh-java 对照健康/会话/SSE/审批/鉴权，修复桌面会话复用与 CORS `PATCH`
+- [x] 与 `dsh-desktop` 协同发布确认（Managed 拉起 + 审批/提问 UI 合入）
+  - 已确认：`dsh-desktop` 0.2.3 具备审批/提问 UI（`RuntimeApproval`、`questions/runtime`）与 External 接入
+  - 已完成（desktop 侧）：`RuntimeHandle::ManagedRust`，`--bind/--api-key/--data-dir` + stdout ready 行（5s 超时回退 `config/effective`）+ SIGTERM ≤10s → SIGKILL；`agent-runtime.json` 清理与 `probe_pid` 识别 `dsh-runtime`
+  - 已完成（打包）：`resources/agent/dsh-runtime` 资源映射、`npm run agent:rust` 纳入 `agent:prepare`、CI 检出并构建 `dsh-rust`
+  - 协同决策：桌面 Managed 默认仍为 Java JAR（连接器 / EMIS / Bot / 数字人由 dsh-java 实现）；`DSH_AGENT_RUNTIME=rust` / `DSH_RUST_BIN` 显式启用本 sidecar，Java 运行时 / JAR 缺失时自动回退 Rust
+  - 已完成冒烟：dev 构建 ManagedRust 拉起 → 对话 → `clock` 审批挂起 → `ALLOW_ONCE` 恢复 → `done` → 正常退出无孤儿进程（证据：`dsh-desktop/tests/evidence/gui-managed-rust-smoke.json`）
+  - 冒烟修复：macOS 正常退出只触发 `RunEvent::Exit`，桌面已在该事件兜底调用 `shutdown_runtime`，sidecar 收到 SIGTERM 并优雅退出
 
 ---
 
@@ -210,7 +217,7 @@
 | --- | --- | --- |
 | 1 | `cargo fmt --all --check` | 通过 |
 | 2 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | 通过 |
-| 3 | `cargo test --workspace --all-features` | 全绿，测试数随阶段递增（基线 152，P6 后） |
+| 3 | `cargo test --workspace --all-features` | 全绿，272 passed（0.2.3 收口） |
 | 4 | `node contracts/tools/validate.mjs` | 0 警告 |
 | 5 | `node contracts/tools/generate-openapi.mjs --check` | 无差异 |
 | 6 | 原生契约不回退 | 0.2.1/0.2.2 契约用例全绿 |

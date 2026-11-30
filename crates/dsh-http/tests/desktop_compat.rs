@@ -175,6 +175,43 @@ async fn desktop_stream_emits_meta_chunk_done_with_session_id() {
     assert_eq!(done["finishReason"], "stop");
 }
 
+#[tokio::test]
+async fn desktop_stream_reuses_session_by_agent_id() {
+    let app = app();
+    let mut session_ids = Vec::new();
+    for message in ["first", "second"] {
+        let body = format!(r#"{{"agentId":"agent-reuse","message":"{message}"}}"#);
+        let request = Request::builder()
+            .method("POST")
+            .uri("/api/agent/stream")
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("request");
+        let response = app.clone().oneshot(request).await.expect("response");
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        let events = parse_sse(&bytes);
+        let meta = &events
+            .iter()
+            .find(|event| event.0 == "meta")
+            .expect("meta event")
+            .1;
+        session_ids.push(meta["sessionId"].as_str().expect("session id").to_owned());
+    }
+    assert_eq!(session_ids[0], session_ids[1], "同 agentId 应复用会话");
+    assert_eq!(session_ids[0], "agent-reuse", "sessionId 应等于 agentId");
+
+    let (status, _headers, list) = send(app, "GET", "/api/harness/console/sessions", None).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(
+        list["data"].as_array().expect("array").len(),
+        1,
+        "同 agentId 两轮应只落一个会话：{list}"
+    );
+}
+
 /// 慢模型：让 run 停留在运行期，供取消测试使用。
 struct SlowModel;
 

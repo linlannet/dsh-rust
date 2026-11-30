@@ -166,7 +166,7 @@ sidecar 与桌面兼容面的 rust 侧契约在本仓库交付；桌面侧需在
 3. 就绪判定：优先读 stdout 首行 JSON（5s 超时回退 `config/effective` 轮询），解析 port。
 4. 终止逻辑：先发 SIGTERM、等 ≤10s、再 SIGKILL 兜底；清理运行时标记文件。
 5. 打包：附带目标平台 `dsh-runtime` 二进制。
-6. 探测优先级：保留 External 探测；无外部服务时走 Managed 拉起；`DSH_AGENT_MODE` 继续有效。
+6. 探测优先级：保留 External 探测；无外部服务时走 Managed 拉起；`DSH_AGENT_MODE` 继续有效。（0.2.3 桌面实现：Managed 默认仍为 Java JAR——连接器 / EMIS / Bot / 数字人由 dsh-java 提供；`DSH_AGENT_RUNTIME=rust` 或 `DSH_RUST_BIN` 显式启用 Rust sidecar，Java 运行时 / JAR 缺失时自动回退 Rust。）
 7. 审批/提问 UI：消费新增 SSE 事件（`approval`/`question`）与运行时端点；T2 高级域调用失败时优雅降级。
 
 桌面侧变更完成后，需在 `dsh-desktop` 仓库补端到端冒烟：Managed 拉起 → 对话 → 审批挂起/恢复 → 关闭桌面 → 确认无孤儿进程。

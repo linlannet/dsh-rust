@@ -1,6 +1,6 @@
 # dsh-rust v0.2.3 开发说明（验证结论与已知限制）
 
-> 状态：**草案**｜P1–P16 已完成，P17 待完成
+> 状态：**P1–P17 已完成（含桌面 Managed 拉起协同）**｜P17 收口：版本号、README/AGENTS/llms、CHANGELOG、三仓协同
 >
 > 依赖上游：`docs/0.2.3/{spec,design,tasks}.md`｜契约版本：`1.0.0`
 
@@ -62,15 +62,17 @@
 
 ## 三、已知限制
 
-- DeepSeek 真实模型未联调；桌面审批/提问/多租户 UI 需在 `dsh-desktop` 仓库协同合入。
+- DeepSeek 真实模型未联调；桌面审批/提问 UI 已随 `dsh-desktop` 0.2.3 合入，ManagedRust sidecar 拉起已交付；多租户 UI 仍为后续版本。
 - 插件签名使用共享密钥 HMAC-SHA256（本版不新增依赖），非公钥体系；如需分发信任链需另行替换。
 - 容器隔离仅交付 `process`（每实例独立子进程），`docker` 等运行时仅预留接口。
 - `GET /api/harness/plugins` 已统一为桌面数组形态，0.2.2 对象形态不再返回。
-- 版本号仍为 `0.2.2`，P17 收口时统一 bump 到 `0.2.3` 并同步 `/health`、`config/effective` 与 README。
+- 版本号已由 `0.2.2` 升至 `0.2.3`，并同步 `/health`、`config/effective` 与 README。
+- Rust sidecar 的模型仍由 spawn 时环境变量（`DSH_MODEL` / `DEEPSEEK_API_KEY`）决定，运行时切换需重启 sidecar。
 
-## 四、P17 剩余事项
+## 四、P17 收口结果
 
+- 发布说明已完成：`release-notes-v0.2.3.md` / `release-notes-v0.2.3.en.md`（P17 收口版，含端点联调结论）。
 - `README.md` / `README.en.md`：新增「与 dsh-desktop 联用」章节、完整配置表、路线图合并 0.2.3。
 - `AGENTS.md` / `llms.txt`：兼容面约定、双契约分流、事件白名单、兜底范围、分层约束。
-- 版本号 `0.2.2 → 0.2.3`，同步产品版本文档与发布说明最终化。
-- 与 `dsh-desktop` 协同发布确认。
+- 版本号 `0.2.2 → 0.2.3`，同步 `/health`、`config/effective` 与 `CHANGELOG.md`。
+- 三仓协同：`dsh-desktop` 交付 `RuntimeHandle::ManagedRust`（ready 行 / SIGTERM / 运行记录）并打包 `dsh-runtime`；`dsh-java` 保持 Managed 默认运行时（连接器 / EMIS / Bot / 数字人），Rust 通过 `DSH_AGENT_RUNTIME=rust` 显式启用。

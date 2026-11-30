@@ -6,9 +6,9 @@
 > **For AI**: [llms.txt](./llms.txt) · [AGENTS.md](./AGENTS.md)
 
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](./LICENSE)
-[![Rust](https://img.shields.io/badge/Rust-1.85%2B-orange.svg)](#6-tech-stack)
-[![Edition](https://img.shields.io/badge/edition-2024-blue.svg)](#6-tech-stack)
-[![Version](https://img.shields.io/badge/version-0.2.2-blue.svg)](#9-roadmap)
+[![Rust](https://img.shields.io/badge/Rust-1.85%2B-orange.svg)](#7-tech-stack)
+[![Edition](https://img.shields.io/badge/edition-2024-blue.svg)](#7-tech-stack)
+[![Version](https://img.shields.io/badge/version-0.2.3-blue.svg)](#10-roadmap)
 
 ---
 
@@ -16,10 +16,10 @@
 
 A **Rust implementation of DeepSeek Harness**, aiming at a Rust reproduction where **everything is a plugin**, tracking the upstream project and the Java edition over time.
 
-Version `0.2.2` adds a **plugin host** on top of 0.2.1 persistence: an external process is driven over stdio JSON-RPC and can contribute tools, prompts and tool hooks; a crashed host restarts with backoff.
+Version `0.2.3` completes **desktop access + capability completion** on top of the 0.2.2 plugin host: a `/api/harness/**` desktop compatibility surface and Managed sidecar contract, plus approvals and human-in-the-loop, authentication and multi-tenancy, event governance, pluggable storage, plugin security and a frozen `1.0.0` contract.
 
 - **Port**: `127.0.0.1:8090` (override with `DSH_BIND_ADDR`)
-- **Contract version**: `1.0.0-draft.1` (independent from the product version, see `contracts/VERSION`)
+- **Contract version**: `1.0.0` (independent from the product version, see `contracts/VERSION`)
 - **License**: see the repository root
 
 ---
@@ -36,29 +36,30 @@ All changes are recorded in [CHANGELOG](./CHANGELOG.md). This README keeps only 
 - [2. Quick start](#2-quick-start)
 - [3. Architecture and layering](#3-architecture-and-layering)
 - [4. HTTP and SSE API](#4-http-and-sse-api)
-- [5. Contracts](#5-contracts)
-- [6. Tech stack](#6-tech-stack)
-- [7. Quality gates](#7-quality-gates)
-- [8. Documentation](#8-documentation)
-- [9. Roadmap](#9-roadmap)
+- [5. Using with dsh-desktop](#5-using-with-dsh-desktop)
+- [6. Contracts](#6-contracts)
+- [7. Tech stack](#7-tech-stack)
+- [8. Quality gates](#8-quality-gates)
+- [9. Documentation](#9-documentation)
+- [10. Roadmap](#10-roadmap)
 
 ---
 
 ## 1. Introduction
 
-0.2.2 delivers:
+0.2.3 delivers:
 
-- **Runnable HTTP service**: health, blocking message, SSE stream, cancel, session event replay.
-- **Minimal ReAct loop**: model step → tool call → observation → next step → stop; default max 8 steps.
-- **Persistence and continuation**: sessions and event logs in SQLite; the same `sessionId` keeps its history across restarts.
-- **Event replay**: six event families (`session.created` / `message.appended` / `run.started` / `tool.*` / `run.*`) paged by `seq`.
-- **Plugin host**: `dsh-plugin-host` drives an external process over stdio JSON-RPC; plugin tools register as `plugin__{id}__{name}`, prompts and PRE/POST hooks are supported, crashes restart with backoff.
-- **Plugin admin endpoints**: `POST /plugins/install` (install + activate), `GET /plugins` (status + `hostAvailable`), `POST /plugins/{pluginId}/deactivate` (idempotent).
-- **Dual model path**: scriptable FakeModel (default) and DeepSeek Chat Completions adapter (`deepseek` feature).
-- **Built-in tools**: `echo`, `clock`, `read_file` (workspace sandbox, UTF-8, 256 KiB limit, 5s timeout).
-- **Contract-aligned SSE**: `chunk` / `tool_call` / `done` / `error`; increasing seq, single terminal event, keepalive excluded; oversize output ends with `stream_budget_exceeded`.
+- **Desktop compatibility surface**: `/api/harness/**` uses a unified `{code,info,data}` envelope and `A0xxx` error codes; the desktop SSE profile emits `meta/chunk/step_break/tool_result/approval/question/done/error`.
+- **Dual contracts side by side**: `POST /api/agent/stream` accepts both desktop `message` and native `content`; native 0.2.2 endpoints and event sequences are unchanged.
+- **Sidecar hosting**: `--bind/--api-key/--data-dir`, a single-line JSON ready message on stdout, graceful SIGTERM shutdown and normalized exit codes.
+- **Approvals and human-in-the-loop**: policy (`allow/deny/approve`) suspends the run; approve/reject/timeout resolve it; model questions arrive as `question` events for the user to answer or skip.
+- **Authentication and multi-tenancy**: multiple API keys (`X-API-Key`/`Bearer`), management endpoints and an allowlist; `X-Tenant-Id` provides row-level isolation for sessions, events and plugin configuration.
+- **Long-running operation**: event archival/cleanup, JSONL session export, read-only audit view; `sqlite`/`memory` backends are switchable.
+- **Plugin governance**: manifest verification, permission and path checks, host instance pool, per-plugin hot reload, plugin events in the session stream and desktop SSE.
+- **Native capabilities retained**: ReAct loop, SQLite persistence and continuation, event replay, FakeModel/DeepSeek paths, `echo`/`clock`/`read_file` and the plugin host.
+- **Contract freeze**: `CONTRACT_VERSION = 1.0.0`, 65 schemas / 149 refs / 28 fixtures; validate and openapi check pass.
 
-Not included: approvals, authentication, multi-tenancy; plugin events are logged only and never enter SSE (see `docs/0.2.2/spec.md`).
+Not included: real implementations of T2 advanced domains (digital humans, devices, connectors, A2A, collaboration, channels, bots) — only degraded empty states; plugin signing uses shared-key HMAC and container isolation ships `process` only. See `docs/0.2.3/spec.md`.
 
 ---
 
@@ -80,7 +81,7 @@ cargo run -p dsh-runtime
 Starts with FakeModel on `127.0.0.1:8090`:
 
 ```text
-INFO dsh_runtime: dsh-runtime starting bind=127.0.0.1:8090 model="fake" store="sqlite" db=./data/dsh-rust.db tools=3 stream_budget_bytes=8388608 plugin_host="disabled" plugin_root=./plugins plugins=0 contract="1.0.0-draft.1" version="0.2.2"
+INFO dsh_runtime: dsh-runtime starting bind=127.0.0.1:8090 model="fake" store="sqlite" db=./data/dsh-rust.db tools=4 stream_budget_bytes=8388608 plugin_host="disabled" plugin_root=./plugins plugins=0 plugin_require_signature=false plugin_enforce_permissions=false plugin_instances=1 plugin_container_mode="process" api_key_set=false api_key_count=0 default_tenant=default desktop_compat=true compat_strict=false tool_policy_rules=0 approval_timeout_s=300 event_retention_days=0 event_archive_before_clean=true event_archive_dir=./data/archive contract="1.0.0" version="0.2.3"
 ```
 
 ### 2.3 Examples
@@ -128,6 +129,23 @@ Run with `DSH_FAKE_SCRIPT=tool` to trigger a `clock` tool call followed by a sum
 | `DSH_PLUGIN_TOOL_TIMEOUT_MS` | `30000` | Plugin tool call timeout |
 | `DSH_PLUGIN_HOST_START_TIMEOUT_MS` | `10000` | Host handshake timeout |
 | `DSH_PLUGIN_ADMIN_TOKEN` | empty | Admin token; without it only loopback is allowed |
+| `DSH_API_KEY` | empty | Single access key; enables authentication |
+| `DSH_API_KEYS` | empty | Comma-separated keys, `key[:tenant]` supported |
+| `DSH_API_KEYS_FILE` | empty | Key file (one `key[:tenant]` per line, comments allowed) |
+| `DSH_DEFAULT_TENANT` | `default` | Tenant used when none is reported |
+| `DSH_CORS_ORIGINS` | empty (echo) | Allowed origins |
+| `DSH_COMPAT_STRICT` | `0` | Disable the `/api/harness` fallback; unmatched paths return 404 |
+| `DSH_TOOL_POLICY` | empty | Tool policy JSON file path |
+| `DSH_APPROVAL_TIMEOUT_S` | `300` | Approval/question wait timeout; must be greater than 0 |
+| `DSH_APPROVAL_ON_TIMEOUT` | `deny` | Timeout action: `allow` / `deny` |
+| `DSH_EVENT_RETENTION_DAYS` | `0` | Event retention in days; 0 disables cleanup |
+| `DSH_EVENT_ARCHIVE_BEFORE_CLEAN` | `1` | Archive before cleanup |
+| `DSH_EVENT_ARCHIVE_DIR` | `./data/archive` | Archive directory |
+| `DSH_PLUGIN_REQUIRE_SIGNATURE` | `0` | Require manifest signature verification |
+| `DSH_PLUGIN_VERIFY_KEYS` | empty | Verification keys (comma-separated) |
+| `DSH_PLUGIN_ENFORCE_PERMISSIONS` | `0` | Enforce plugin permission declarations |
+| `DSH_PLUGIN_HOST_INSTANCES` | `1` | Number of host instances (at least 1) |
+| `DSH_PLUGIN_CONTAINER_MODE` | `process` | `none` / `process` (`docker` not implemented) |
 
 ```bash
 DEEPSEEK_API_KEY=... DSH_MODEL=deepseek cargo run -p dsh-runtime --features deepseek
@@ -178,14 +196,26 @@ Dependency direction: `http → case → domain → types`; `infra → domain`; 
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/health` | `{status, version, contractVersion}` |
-| POST | `/api/agent/message` | Blocking agent message |
-| POST | `/api/agent/stream` | SSE stream |
+| GET | `/health` | `{status, version, contractVersion}`; unauthenticated |
+| POST | `/api/agent/message` | Native blocking message (`content[]`) |
+| POST | `/api/agent/stream` | SSE; `message` uses the desktop profile, `content` the native path |
 | POST | `/api/agent/cancel` | Cancel by `runId` or `agentId` |
+| POST | `/api/agent/{agentId}/cancel` | Desktop cancel path |
 | GET | `/api/sessions/{sessionId}/events` | Paged session events by `seq` (`afterSeq`/`limit`) |
-| POST | `/api/harness/plugins/install` | Install and activate a plugin, returns plugin status |
-| GET | `/api/harness/plugins` | List plugins plus `hostAvailable` |
-| POST | `/api/harness/plugins/{pluginId}/deactivate` | Idempotent deactivate; unknown plugin → `not_found` |
+| GET | `/api/sessions/{sessionId}/export` | JSONL session export |
+| GET | `/api/audit/sessions` | Read-only audit pagination |
+| GET | `/api/harness/config/effective` | Version and capabilities; unauthenticated |
+| GET | `/api/harness/console/sessions` | Desktop session list (`limit`/`offset`) |
+| GET | `/api/harness/console/sessions/{id}/messages` | Projected messages |
+| GET/POST | `/api/harness/plugins`, `/api/harness/plugins/install` | Plugin list and install |
+| POST | `/api/harness/plugins/activate`, `/{id}/enable｜disable｜reload｜deactivate｜uninstall` | Plugin lifecycle |
+| GET/POST/PATCH/DELETE | `/api/agent/workspaces`, `/{name}` | Workspace CRUD (sandbox-root whitelist) |
+| GET/POST | `/api/harness/settings/models`, `/runtime/models`, `/channels/presets` | Model settings and presets; writes return `A0400` |
+| GET/PUT | `/api/harness/settings/policies` | Tool policy |
+| GET | `/api/harness/approvals/runtime/pending`, `/api/harness/questions/runtime/pending` | Pending approvals / questions |
+| POST | `/api/harness/approvals/runtime/{id}/resolve`, `/{id}/approve｜reject` | Approval decisions |
+| POST | `/api/harness/questions/runtime/{id}/answer`, `/{id}/answer｜skip` | Question answer / skip |
+| GET/POST/DELETE | `/api/harness/settings/api-keys` | API key management |
 
 Error mapping: `invalid_request→400`, `not_found→404`, `conflict→409`, `timeout→504`, `unavailable→503`, `storage_unavailable→503`, `invalid_response→502`, `internal→500`; body `{code, message, retryable?, traceId?}`.
 
@@ -193,11 +223,51 @@ SSE rules: seq starts at 1 and increases; exactly one terminal event (`done` or 
 
 ---
 
-## 5. Contracts
+## 5. Using with dsh-desktop
 
-- `contracts/VERSION`: `1.0.0-draft.1`
-- `contracts/v1/`: schemas and generated `openapi.yaml`
-- `contracts/fixtures/`: 8 cases (4 handwritten, 4 runtime-exported)
+### 5.1 Startup order (External)
+
+1. Start `dsh-runtime` (default `127.0.0.1:8090`).
+2. The desktop probes `127.0.0.1:8090`, or reads the address from `DSH_AGENT_URL`.
+3. The desktop calls `GET /api/harness/config/effective` to confirm readiness, then opens a session.
+
+```bash
+DSH_AGENT_URL=http://127.0.0.1:8090
+```
+
+### 5.2 Managed sidecar
+
+The desktop launches `dsh-runtime` as a sidecar:
+
+```bash
+dsh-runtime --bind 127.0.0.1:0 --api-key <random key> --data-dir <appdata>
+```
+
+- After binding, stdout prints `{"event":"ready","host":"127.0.0.1","port":<actual port>,"version":"0.2.3","contract":"1.0.0"}` as its first line; logs go to stderr.
+- The desktop reads the ready line for the port and injects `X-API-Key` on subsequent requests.
+- On close, the desktop sends SIGTERM; the process exits within 10s (exit 0) and the plugin host child exits with it.
+
+> **Desktop 0.2.3 runtime selection**: External still wins; Managed launches the embedded Java JAR by default (connectors / EMIS / bots / digital humans are implemented by dsh-java). Set `DSH_AGENT_RUNTIME=rust` or `DSH_RUST_BIN` to switch to this sidecar; the desktop falls back to Rust automatically when the Java runtime / JAR is unavailable. The Rust sidecar model is decided by the spawn-time `DSH_MODEL` / `DEEPSEEK_API_KEY` environment variables.
+
+### 5.3 Authentication
+
+- With `DSH_API_KEY` set, every endpoint except `GET /health` and `GET /api/harness/config/effective` requires `X-API-Key` or `Authorization: Bearer`.
+- With no key configured, authentication is off and External mode works out of the box.
+- Management endpoints (policies, API keys, plugin admin) require `DSH_PLUGIN_ADMIN_TOKEN` or loopback access.
+
+### 5.4 Capability boundaries
+
+- T0/T1: sessions, messages, streaming, cancel, plugin page, workspaces, model settings read, and approval/question runtime surfaces are implemented.
+- T2: digital humans, devices, connectors, A2A, collaboration, channels and bots return empty states with `X-DSH-Degraded: 1`; with `DSH_COMPAT_STRICT=1` they return 404.
+- Desktop approval/question UI and Managed (Java/Rust) launch logic ship with `dsh-desktop` 0.2.3.
+
+---
+
+## 6. Contracts
+
+- `contracts/VERSION`: `1.0.0`
+- `contracts/v1/`: schemas (common/http/desktop/sse/plugin-host/plugin-manifest/persistence/config/policy/external) and generated `openapi.yaml`
+- `contracts/fixtures/`: 28 cases covering desktop, approvals, questions, audit, export, API keys and plugin events
 - `contracts/tools/`: validate, record, replay, diff, `generate-openapi.mjs`
 - `contracts/policy/`: compatibility, versioning, deprecation
 
@@ -205,7 +275,7 @@ Change flow: schema → fixture → `dsh-types` → `contracts/CHANGELOG.md`.
 
 ---
 
-## 6. Tech stack
+## 7. Tech stack
 
 | Item | Choice |
 | --- | --- |
@@ -220,19 +290,19 @@ Change flow: schema → fixture → `dsh-types` → `contracts/CHANGELOG.md`.
 
 ---
 
-## 7. Quality gates
+## 8. Quality gates
 
 | Gate | Result |
 | --- | --- |
 | `cargo fmt --all --check` | Passing |
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | Passing |
-| `cargo test --workspace --all-features` | 140 passed |
-| `node contracts/tools/validate.mjs` | 33 schemas / 70 refs / 14 fixtures, 0 warnings |
+| `cargo test --workspace --all-features` | 272 passed |
+| `node contracts/tools/validate.mjs` | 65 schemas / 149 refs / 28 fixtures, 0 warnings |
 | `node contracts/tools/generate-openapi.mjs --check` | Passing |
 
 ---
 
-## 8. Documentation
+## 9. Documentation
 
 - `docs/0.1.0/`: skeleton release four-piece set
 - `docs/0.2.0/`: HTTP + minimal ReAct four-piece set
@@ -242,13 +312,15 @@ Change flow: schema → fixture → `dsh-types` → `contracts/CHANGELOG.md`.
 - `docs/0.2.2/tasks.md`: coding tasks and status
 - `docs/0.2.2/release-notes-v0.2.2.md` / `release-notes-v0.2.2.en.md`: user-facing release notes (features, behavior changes, upgrade guide)
 - `docs/0.2.2/release-v0.2.2-development-notes.md`: verification and limitations
-- `docs/0.2.3/spec.md` / `design.md` / `tasks.md`: desktop integration (dsh-desktop direct connect) requirements, compatibility design and tasks
+- `docs/0.2.3/spec.md` / `design.md` / `tasks.md`: desktop access and capability completion requirements, design and tasks
+- `docs/0.2.3/release-notes-v0.2.3.md` / `release-notes-v0.2.3.en.md`: 0.2.3 release notes (P17 closure and endpoint debugging conclusions)
+- `docs/0.2.3/release-v0.2.3-development-notes.md`: verification and limitations
 - `contracts/README.md`: contract layout and recording flow
 - `AGENTS.md` / `llms.txt`: AI entries
 
 ---
 
-## 9. Roadmap
+## 10. Roadmap
 
 | Phase | Goal | Notes |
 | --- | --- | --- |
@@ -256,5 +328,5 @@ Change flow: schema → fixture → `dsh-types` → `contracts/CHANGELOG.md`.
 | 0.2.0 | Runnable HTTP + minimal ReAct loop | Axum/Tokio, SSE, tools, Fake/DeepSeek, contract replay |
 | 0.2.1 | Persistence and replay | Session/event storage on SQLite, restart continuation, event replay endpoint, SSE output budget |
 | 0.2.2 | Plugin host | stdio JSON-RPC host, lifecycle, tools/prompts/hooks, admin endpoints, backoff restart (delivered) |
-| 0.2.3 | Desktop integration + capability completion (consolidated release) | Desktop compatibility surface (`/api/harness` envelope, desktop SSE profile) + Managed sidecar hosting contract; also absorbs everything previously deferred to 0.2.4 / "later": approval & permission matrix, human-in-the-loop, full auth and multi-tenancy, event archival/cleanup and session export/audit, pluggable storage backend, plugin security (signing/sandbox/permission declarations), multi-instance host / hot reload, plugin event-stream extension, with the contract frozen at `1.0.0`; desktop-side launch and approval/question UI are coordinated in the `dsh-desktop` repo (see `docs/0.2.3/`) |
+| 0.2.3 | Desktop integration + capability completion (consolidated release) | Desktop compatibility surface (`/api/harness` envelope, desktop SSE profile) + Managed sidecar hosting contract; also absorbs everything previously deferred to 0.2.4 / "later": approval & permission matrix, human-in-the-loop, full auth and multi-tenancy, event archival/cleanup and session export/audit, pluggable storage backend, plugin security (signing/sandbox/permission declarations), multi-instance host / hot reload, plugin event-stream extension, with the contract frozen at `1.0.0`; desktop-side launch and approval/question UI are coordinated in the `dsh-desktop` repo (delivered) |
 | Later | Unspecified new capability surfaces | All currently-known items are included in 0.2.3; only genuinely new surfaces (items from upstream/dsh-java that become concrete later) are aligned release by release |
