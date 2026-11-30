@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.model-save.request",
+  "title": "DesktopModelSaveRequest",
+  "description": "POST /api/harness/settings/models 请求体：新增或更新一条模型渠道；displayName 必填，channelCode 为空时由服务端生成。",
+  "type": "object",
+  "required": ["displayName"],
+  "properties": {
+    "channelCode": { "type": "string" },
+    "displayName": { "type": "string", "minLength": 1 },
+    "providerCode": { "type": "string" },
+    "modelCode": { "type": "string" },
+    "baseUrl": { "type": "string" },
+    "apiKeyRef": { "type": "string" },
+    "protocol": { "type": "string" },
+    "enabled": { "type": "boolean" }
+  },
+  "additionalProperties": false
+}

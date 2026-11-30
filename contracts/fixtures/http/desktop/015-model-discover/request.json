@@ -1,0 +1,5 @@
+{
+  "baseUrl": "https://api.deepseek.com",
+  "apiKeyRef": "sk-demo-0123456789abcdef",
+  "protocol": "openai"
+}

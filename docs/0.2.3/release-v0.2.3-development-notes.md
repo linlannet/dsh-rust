@@ -1,6 +1,6 @@
 # dsh-rust v0.2.3 开发说明（验证结论与已知限制）
 
-> 状态：**P1–P17 已完成（含桌面 Managed 拉起协同）**｜P17 收口：版本号、README/AGENTS/llms、CHANGELOG、三仓协同
+> 状态：**P1–P18 已完成（含桌面 Managed 拉起协同与运行时模型设置）**｜P17 收口：版本号、README/AGENTS/llms、CHANGELOG、三仓协同
 >
 > 依赖上游：`docs/0.2.3/{spec,design,tasks}.md`｜契约版本：`1.0.0`
 
@@ -24,17 +24,19 @@
 | P14 | 宿主多实例 + 单插件热重载 | A21 通过 |
 | P15 | 插件事件流扩展（`plugin_lifecycle`/`plugin_tool_call` + SSE） | A22 通过 |
 | P16 | 契约冻结 1.0.0 + 全量 fixture | A23 通过 |
+| P18 | 运行时模型设置（渠道 CRUD/激活/发现 + JSON 原子落盘） | 模型页全链路通过 |
 
 ## 二、验证结论
 
 | 门禁 | 结果 |
 | --- | --- |
 | `cargo fmt --all -- --check` | 通过 |
-| `cargo clippy --workspace --all-targets -- -D warnings` | 通过 |
-| `cargo test --workspace` | **267 passed / 0 failed** |
-| `node contracts/tools/validate.mjs` | **65 schema / 149 refs / 28 fixtures / 0 warnings** |
+| `cargo clippy --workspace --all-targets --all-features -- -D warnings` | 通过 |
+| `cargo test --workspace --all-features` | **306 passed / 0 failed** |
+| `node contracts/tools/validate.mjs` | **70 schema / 159 refs / 32 fixtures / 0 warnings** |
 | `node contracts/tools/generate-openapi.mjs --check` | 无差异 |
-| `sidecar-smoke`（Unix） | spawn → ready → `/health` 401/200 → SIGTERM → exit 0 |
+| `sidecar-smoke`（Unix） | spawn → ready → `/health` 401/200 → SIGTERM → exit 0；启用 MockHost 时宿主子进程同期回收 |
+| 桌面 GUI 冒烟（ManagedRust） | dev 构建拉起 → 对话 → 审批挂起/恢复 → `done` → 优雅退出，无孤儿进程（证据：`dsh-desktop/tests/evidence/gui-managed-rust-smoke.json`） |
 | 分层检查 | `dsh-domain` 未引入 tokio/axum/rusqlite |
 
 ### 关键链路自测
@@ -67,7 +69,7 @@
 - 容器隔离仅交付 `process`（每实例独立子进程），`docker` 等运行时仅预留接口。
 - `GET /api/harness/plugins` 已统一为桌面数组形态，0.2.2 对象形态不再返回。
 - 版本号已由 `0.2.2` 升至 `0.2.3`，并同步 `/health`、`config/effective` 与 README。
-- Rust sidecar 的模型仍由 spawn 时环境变量（`DSH_MODEL` / `DEEPSEEK_API_KEY`）决定，运行时切换需重启 sidecar。
+- Rust sidecar 的模型可在运行时切换（模型页保存/激活/删除）；启动环境（`DSH_MODEL` / `DEEPSEEK_API_KEY`）仅决定首个种子渠道，配置落盘 `DSH_MODELS_FILE`（默认与数据库同目录 `models.json`，Unix 0600）。
 
 ## 四、P17 收口结果
 
@@ -76,3 +78,4 @@
 - `AGENTS.md` / `llms.txt`：兼容面约定、双契约分流、事件白名单、兜底范围、分层约束。
 - 版本号 `0.2.2 → 0.2.3`，同步 `/health`、`config/effective` 与 `CHANGELOG.md`。
 - 三仓协同：`dsh-desktop` 交付 `RuntimeHandle::ManagedRust`（ready 行 / SIGTERM / 运行记录）并打包 `dsh-runtime`；`dsh-java` 保持 Managed 默认运行时（连接器 / EMIS / Bot / 数字人），Rust 通过 `DSH_AGENT_RUNTIME=rust` 显式启用。
+- 桌面 GUI 冒烟通过：dev 构建 ManagedRust 拉起 → 对话 → 审批挂起/恢复 → `done` → 优雅退出，无孤儿进程（证据：`dsh-desktop/tests/evidence/gui-managed-rust-smoke.json`）；仅剩打 tag 与服务端发布动作。

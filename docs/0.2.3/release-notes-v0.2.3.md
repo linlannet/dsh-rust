@@ -1,6 +1,6 @@
 # dsh-rust v0.2.3 发布说明（P17 收口）
 
-> 状态：**P1–P17 已完成（桌面 Managed 拉起已协同合入），发布动作待执行**｜发布日期：待与 `dsh-desktop` 协同发布｜上一版本：v0.2.2
+> 状态：**P1–P18 已完成（桌面 Managed 拉起已协同合入，GUI 冒烟通过），待打 tag 发布**｜发布日期：待与 `dsh-desktop` 协同发布｜上一版本：v0.2.2
 >
 > 契约版本：`1.0.0`（P16 冻结）｜产品版本：`0.2.3`
 >
@@ -16,6 +16,7 @@
 6. **鉴权与多租户**：多 API Key、`X-API-Key`/`Bearer` 双通道、管理端点与免鉴权白名单；`tenant_id` 行级隔离会话、事件与插件配置。
 7. **长期运行能力**：事件按时间归档/清理、会话 JSONL 导出与只读审计视图；`sqlite`/`memory` 存储后端可切换。
 8. **插件治理**：清单验签、权限与路径校验、宿主实例池、单插件热重载、插件生命周期与调用事件进入会话事件流与桌面 SSE。
+9. **运行时模型设置**：渠道泛化为任意 OpenAI 兼容服务，桌面「设置 → 模型」可新增/编辑/启用/删除渠道并同步上游模型列表；配置原子落盘 `models.json`（Unix 0600）重启保留，激活后下一步即生效，无需修改启动环境或重启服务。
 
 ## 二、新增能力
 
@@ -34,8 +35,11 @@
 | POST | `/api/harness/plugins/analyze-jar｜analyze-maven` | 插件分析（本版返回可读提示） |
 | GET/POST | `/api/agent/workspaces` | 工作区列表/创建（沙箱根白名单内） |
 | PATCH/DELETE | `/api/agent/workspaces/{name}` | 工作区重命名/删除 |
-| GET/POST | `/api/harness/settings/models` | 模型设置读取；写操作本版返回 `A0400` 并提示重启配置 |
-| GET | `/api/harness/runtime/models` | 运行时可用模型 |
+| GET/POST | `/api/harness/settings/models` | 列出/新增或更新模型渠道（运行时生效，落盘 `DSH_MODELS_FILE`） |
+| POST | `/api/harness/settings/models/active` | 切换当前生效渠道 |
+| POST | `/api/harness/settings/models/discover` | 代理上游模型列表（openai/anthropic/ollama） |
+| DELETE | `/api/harness/settings/models/{channelCode}` | 删除渠道；删除生效渠道后晋升首个启用渠道 |
+| GET | `/api/harness/runtime/models` | 运行时可用模型（仅启用且已选模型，不含 key/baseUrl） |
 | GET | `/api/harness/channels/presets` | 渠道预设（本版空态） |
 
 未命中的 `/api/harness/*` 返回空态并带 `X-DSH-Degraded: 1`；`DSH_COMPAT_STRICT=1` 时改为 404。CORS 允许 `GET/POST/PUT/PATCH/DELETE/OPTIONS`，支持桌面工作区重命名。
@@ -112,7 +116,7 @@
 
 - `CONTRACT_VERSION`、`contracts/VERSION`、`fixtures/index.json` 与 OpenAPI `info.version` 统一为 `1.0.0`。
 - 既有 `contracts/v1` schema/字段不变，新增能力只做增量；原生端点双轨并存。
-- 契约统计：**65 schema / 149 refs / 28 fixtures / 0 warnings**。
+- 契约统计：**70 schema / 159 refs / 32 fixtures / 0 warnings**。
 
 ### 2.10 新增配置
 
@@ -171,10 +175,11 @@
 | --- | --- |
 | `cargo fmt --all -- --check` | 通过 |
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | 通过 |
-| `cargo test --workspace --all-features` | **272 passed / 0 failed** |
-| `node contracts/tools/validate.mjs` | **65 schema / 149 refs / 28 fixtures / 0 warnings** |
+| `cargo test --workspace --all-features` | **306 passed / 0 failed** |
+| `node contracts/tools/validate.mjs` | **70 schema / 159 refs / 32 fixtures / 0 warnings** |
 | `node contracts/tools/generate-openapi.mjs --check` | 无差异 |
-| `sidecar-smoke`（Unix） | spawn → ready → 401/200 → SIGTERM → exit 0 |
+| `sidecar-smoke`（Unix） | spawn → ready → 鉴权 401/200 → SIGTERM → exit 0；启用 MockHost 时宿主子进程同期回收 |
+| 桌面 GUI 冒烟（ManagedRust） | dev 构建拉起 → 对话 → 审批挂起/恢复 → `done` → 优雅退出，无孤儿进程 |
 | 分层检查 | `dsh-domain` 未引入 tokio/axum/rusqlite |
 | 端点联调 | 健康、会话、SSE、工具、审批、鉴权链路均按预期 |
 
@@ -196,8 +201,8 @@
 
 ## 六、已知限制
 
-- DeepSeek 真实模型未联调，默认仍为 FakeModel；真实模型需 `--features deepseek` 并提供 `DEEPSEEK_API_KEY`。
-- 桌面审批/提问/多租户 UI 需在 `dsh-desktop` 仓库协同合入，本仓库只交付 rust 侧契约与端点。
+- DeepSeek 等真实模型未做端到端联调，默认仍为 FakeModel；启动环境只决定种子渠道，之后可在模型页运行时切换。
+- 桌面审批/提问 UI 与 Managed（Java/Rust）拉起已随 `dsh-desktop` 0.2.3 同版本合入并完成 GUI 冒烟；多租户 UI 仍为后续版本。
 - 插件签名使用共享密钥 HMAC-SHA256（本版不新增依赖），非公钥信任链；如需分发信任体系需另行替换。
 - 容器隔离仅交付 `process`，`docker` 等运行时仅预留接口。
 - T2 高级域（数字人、设备、A2A、协作、频道、bot 等）为降级空态，不是真实实现。

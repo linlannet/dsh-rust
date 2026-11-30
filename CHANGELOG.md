@@ -4,12 +4,13 @@
 
 ## 版本号：0.2.3
 - 更新日期：2026-11-29
-- 状态：P1–P17 已完成（0.2.3 收口）
+- 状态：P1–P18 已完成（0.2.3 收口）
 - 详情：docs/0.2.3/spec.md、docs/0.2.3/design.md、docs/0.2.3/tasks.md、docs/0.2.3/release-notes-v0.2.3.md
 - 契约版本：1.0.0（独立于产品版本）
 
 - **新增**：
-  - **桌面兼容层**：`/api/harness/**` 统一 `{code,info,data}` 信封与 A 编码错误、CORS、`X-DSH-Degraded` 降级；`config/effective`、会话列表/历史消息、桌面 SSE profile（`meta/chunk/step_break/tool_result/approval/question/done/error`）、按 `agentId` 取消、插件页、工作区与模型设置只读面
+  - **运行时模型设置**：新增 `ModelRuntime`（实现 `ModelPort` 热切换）、`ModelFactory`/`ModelDiscovery`/`ModelStore` 端口、`RuntimeModelFactory`、`HttpModelDiscovery` 与 `JsonModelStore`；`POST/DELETE /api/harness/settings/models*` 由恒定 `A0400` 改为真实保存/启用/删除，`POST .../discover` 代理 openai/anthropic/ollama 上游模型列表；渠道泛化为任意 OpenAI 兼容服务，配置原子落盘 `DSH_MODELS_FILE`（默认 `./data/models.json`，Unix 0600）重启保留，激活后下一步生效；`GET /api/harness/runtime/models` 仅返回启用且已选模型的渠道（不含 key/baseUrl）
+  - **桌面兼容层**：`/api/harness/**` 统一 `{code,info,data}` 信封与 A 编码错误、CORS、`X-DSH-Degraded` 降级；`config/effective`、会话列表/历史消息、桌面 SSE profile（`meta/chunk/step_break/tool_result/approval/question/done/error`）、按 `agentId` 取消、插件页、工作区与模型设置运行时面
   - **Sidecar 托管契约**：CLI `--version/--help/--bind/--api-key/--data-dir`、stdout 单行 ready、SIGTERM 优雅关闭、退出码约定与 `sidecar-smoke`
   - **审批与权限矩阵**：`ToolPolicy`（`*` 通配、参数条件、默认 `allow`）、`ApprovalTicket` 挂起/恢复、`ApprovalRequired` 事件；`GET /api/harness/approvals/runtime/pending`、`POST .../runtime/{id}/resolve`（桌面路径）与 `.../{id}/approve|reject`（设计路径）、`GET/PUT /api/harness/settings/policies`
   - **人工介入**：模型调用 `ask_user_question` 触发 `QuestionAsked`；`GET /api/harness/questions/runtime/pending`、`POST .../runtime/{id}/answer`（桌面路径）与 `.../{id}/answer|skip`（设计路径）；回答/跳过作为工具结果让 run 继续，超时按跳过处理
@@ -20,7 +21,7 @@
   - **插件安全**：清单 HMAC-SHA256 验签（`DSH_PLUGIN_REQUIRE_SIGNATURE`/`DSH_PLUGIN_VERIFY_KEYS`）、权限声明与路径沙箱（`DSH_PLUGIN_ENFORCE_PERMISSIONS`）
   - **宿主多实例与热重载**：`DSH_PLUGIN_HOST_INSTANCES` 实例池按插件稳定哈希路由、`DSH_PLUGIN_CONTAINER_MODE=process`、`POST /api/harness/plugins/{id}/reload` 单插件热重载
   - **插件事件流**：`plugin_lifecycle`/`plugin_tool_call` 写入 session_event 并进入桌面 SSE
-  - **配置**：新增 `DSH_API_KEY`、`DSH_API_KEYS`、`DSH_API_KEYS_FILE`、`DSH_DEFAULT_TENANT`、`DSH_CORS_ORIGINS`、`DSH_COMPAT_STRICT`、`DSH_TOOL_POLICY`、`DSH_APPROVAL_TIMEOUT_S`、`DSH_APPROVAL_ON_TIMEOUT`、`DSH_EVENT_RETENTION_DAYS`、`DSH_EVENT_ARCHIVE_BEFORE_CLEAN`、`DSH_EVENT_ARCHIVE_DIR`、`DSH_PLUGIN_REQUIRE_SIGNATURE`、`DSH_PLUGIN_VERIFY_KEYS`、`DSH_PLUGIN_ENFORCE_PERMISSIONS`、`DSH_PLUGIN_HOST_INSTANCES`、`DSH_PLUGIN_CONTAINER_MODE`
+  - **配置**：新增 `DSH_API_KEY`、`DSH_API_KEYS`、`DSH_API_KEYS_FILE`、`DSH_DEFAULT_TENANT`、`DSH_CORS_ORIGINS`、`DSH_COMPAT_STRICT`、`DSH_TOOL_POLICY`、`DSH_APPROVAL_TIMEOUT_S`、`DSH_APPROVAL_ON_TIMEOUT`、`DSH_EVENT_RETENTION_DAYS`、`DSH_EVENT_ARCHIVE_BEFORE_CLEAN`、`DSH_EVENT_ARCHIVE_DIR`、`DSH_PLUGIN_REQUIRE_SIGNATURE`、`DSH_PLUGIN_VERIFY_KEYS`、`DSH_PLUGIN_ENFORCE_PERMISSIONS`、`DSH_PLUGIN_HOST_INSTANCES`、`DSH_PLUGIN_CONTAINER_MODE`、`DSH_MODELS_FILE`
   - **契约冻结**：`CONTRACT_VERSION`、`contracts/VERSION`、`fixtures/index.json` 与 OpenAPI `info.version` 统一为 `1.0.0`
 - **更新与修复（P17 收口）**：
   - 桌面流会话身份改为 `sessionId = agentId`，同 `agentId` 多轮复用同一会话（修复此前每轮新建会话、历史无法续接）
@@ -32,15 +33,15 @@
   - 与 dsh-java 完成端点联调（mock 模型 + 双服务对照），差异项按各自设计保留并记录于发布说明
 - **质量**：
   - `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings` 通过
-  - `cargo test --workspace --all-features` 272 passed
-  - 契约校验 65 schema / 149 refs / 28 fixtures / 0 warnings；`generate-openapi.mjs --check` 无差异
+  - `cargo test --workspace --all-features` 306 passed
+  - 契约校验 70 schema / 159 refs / 32 fixtures / 0 warnings；`generate-openapi.mjs --check` 无差异
   - `sidecar-smoke`：spawn → ready → 鉴权 401/200 → SIGTERM → exit 0
 - **破坏性变更**：
   - `GET /api/harness/plugins` 响应由 0.2.2 的 `{plugins,hostAvailable}` 对象改为桌面数组信封
   - 桌面流 `sessionId` 固定等于 `agentId`（此前每轮新建会话）
   - `AppState` 新增 `auth`/`cors_origins`/`compat_strict`/`workspace_root`/`policy` 等字段
   - 产品版本号提升为 `0.2.3`
-- **已知限制**：DeepSeek 仍未真实联调（FakeModel 为默认）；T2 高级域仅降级空态；插件签名为共享密钥 HMAC，容器隔离仅交付 `process`；桌面审批/提问 UI 与 Managed 拉起需在 `dsh-desktop` 仓库同版本合入。
+- **已知限制**：DeepSeek 仍未真实联调（FakeModel 为默认）；T2 高级域仅降级空态；插件签名为共享密钥 HMAC，容器隔离仅交付 `process`；桌面审批/提问 UI 与 Managed（Java/Rust）拉起已在 `dsh-desktop` 0.2.3 同版本合入并通过 GUI 冒烟，多租户 UI 仍为后续版本。
 
 ## 版本号：0.2.2
 - 更新日期：2026-11-29

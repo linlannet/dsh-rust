@@ -291,7 +291,7 @@ paths:
   /api/harness/settings/models:
     get:
       operationId: settingsModels
-      description: 只读列出当前生效模型（桌面数组信封）。
+      description: 列出全部模型渠道；apiKeyRef 原样回显供编辑。
       responses:
         '200':
           description: Models
@@ -300,32 +300,72 @@ paths:
               schema: { $ref: './http/desktop/models.response.schema.json' }
     post:
       operationId: settingsModelsSave
-      description: 本版拒绝运行时修改，返回 A0400。
+      description: 新增或更新模型渠道；displayName 必填，channelCode 为空时生成；无生效渠道时保存自动激活。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: './http/desktop/model-save.request.schema.json' }
       responses:
+        '200':
+          description: Saved model setting
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/model-setting.response.schema.json' }
         '400': { $ref: '#/components/responses/InvalidRequest' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/harness/settings/models/active:
     post:
       operationId: settingsModelsActive
-      description: 本版拒绝切换默认模型，返回 A0400。
+      description: 把指定渠道切换为当前生效模型；不存在或未启用返回 A0400。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: './http/desktop/model-active.request.schema.json' }
       responses:
+        '200':
+          description: Activated model setting
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/model-setting.response.schema.json' }
         '400': { $ref: '#/components/responses/InvalidRequest' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/harness/settings/models/discover:
     post:
       operationId: settingsModelsDiscover
-      description: 本版拒绝模型探测，返回 A0400。
+      description: 代理上游模型列表接口，按 openai/anthropic/ollama 协议解析并返回去重升序编码；失败不覆盖已有配置。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: './http/desktop/model-discover.request.schema.json' }
       responses:
+        '200':
+          description: Discovered model codes
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/model-discovery.response.schema.json' }
         '400': { $ref: '#/components/responses/InvalidRequest' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '504': { $ref: '#/components/responses/Timeout' }
   /api/harness/settings/models/{channelCode}:
     delete:
       operationId: settingsModelDelete
-      description: 本版拒绝删除模型，返回 A0400。
+      description: 删除模型渠道；删除当前生效渠道后晋升首个启用渠道，不存在按幂等成功。
       parameters: [{ name: channelCode, in: path, required: true, schema: { type: string, minLength: 1 } }]
       responses:
-        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '200':
+          description: Deleted
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/envelope.schema.json' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/harness/runtime/models:
     get:
       operationId: runtimeModels
-      description: 运行时可用模型（与 settings 同源）。
+      description: 运行时可用模型：仅 enabled 且 modelCode 非空，不含 key/baseUrl。
       responses:
         '200':
           description: Models
@@ -760,6 +800,9 @@ components:
       content: { application/json: { schema: { $ref: './common/error.schema.json' } } }
     Unauthorized:
       description: 缺失或无效的 API Key；鉴权启用时除 /health 外所有端点均需凭证
+      content: { application/json: { schema: { $ref: './common/error.schema.json' } } }
+    Timeout:
+      description: 上游依赖超时
       content: { application/json: { schema: { $ref: './common/error.schema.json' } } }
   securitySchemes:
     ApiKeyAuth:

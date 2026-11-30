@@ -9,12 +9,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use config::{Config, ModelChoice};
-use dsh_case::{AgentService, RunRegistry, RunnerConfig, ToolPolicyRuntime, ToolRegistry};
-use dsh_domain::{ModelPort, Tool};
+use dsh_case::{
+    AgentService, ModelRuntime, RunRegistry, RunnerConfig, ToolPolicyRuntime, ToolRegistry,
+};
+use dsh_domain::{ModelChannel, ModelFactory, ModelPort, ModelStore, Tool};
 use dsh_http::{AppState, AuthConfig};
 use dsh_infra::{
-    AskUserQuestionTool, ClockTool, FakeModel, FakeScript, ReadFileSandbox, ReadFileTool,
-    StorageRegistry,
+    AskUserQuestionTool, ClockTool, FakeScript, HttpModelDiscovery, JsonModelStore,
+    ReadFileSandbox, ReadFileTool, RuntimeModelFactory, StorageRegistry,
 };
 use dsh_plugin_host::{
     BackoffPolicy, DEFAULT_HOOK_TIMEOUT, DEFAULT_POLL_INTERVAL, HostConfig, PluginHook,
@@ -79,12 +81,20 @@ async fn run(overrides: cli::Overrides) -> Result<(), String> {
     let config = Config::from_env_with(overrides.to_config())
         .map_err(|error| format!("配置无效：{error}"))?;
 
-    let model: Arc<dyn ModelPort> = match config.model {
-        ModelChoice::Fake => Arc::new(FakeModel::new(FakeScript::parse(&config.fake_script))),
-        ModelChoice::DeepSeek => {
-            build_deepseek(&config).map_err(|error| format!("初始化模型失败：{error}"))?
-        }
-    };
+    // 运行期模型：优先加载 models.json，缺失时用启动环境生成首个渠道并落盘。
+    let factory: Arc<dyn ModelFactory> = Arc::new(RuntimeModelFactory::new(FakeScript::parse(
+        &config.fake_script,
+    )));
+    let store: Arc<dyn ModelStore> = Arc::new(JsonModelStore::new(config.models_file.clone()));
+    let models = Arc::new(ModelRuntime::bootstrap(
+        factory,
+        store,
+        seed_channels(&config),
+    ));
+    let discovery = Arc::new(
+        HttpModelDiscovery::new().map_err(|error| format!("初始化模型发现失败：{error}"))?,
+    );
+    let model: Arc<dyn ModelPort> = models.clone();
 
     let sandbox = Arc::new(
         ReadFileSandbox::new(config.workspace_root.clone(), config.read_file_max_bytes)
@@ -155,7 +165,8 @@ async fn run(overrides: cli::Overrides) -> Result<(), String> {
         .with_cors_origins(config.cors_origins.clone())
         .with_compat_strict(config.compat_strict)
         .with_workspace_root(config.workspace_root.clone())
-        .with_tool_policy(Arc::clone(&policy));
+        .with_tool_policy(Arc::clone(&policy))
+        .with_models(Arc::clone(&models), discovery);
     if let Some((host, _)) = &plugins {
         state = state.with_plugins(Arc::clone(host), config.plugin_admin_token.clone());
     }
@@ -164,9 +175,13 @@ async fn run(overrides: cli::Overrides) -> Result<(), String> {
         .map(|(host, _)| host.list().len())
         .unwrap_or(0);
 
+    let model_active = models.active_code();
     tracing::info!(
         bind = %config.bind_addr,
         model = config.model_name(),
+        models_file = %config.models_file.display(),
+        model_channels = models.list().len(),
+        model_active = model_active.as_deref().unwrap_or("none"),
         store = config.store_name(),
         db = %config.db_label(),
         tools = tools.len(),
@@ -393,19 +408,34 @@ async fn start_plugin_host(
     Some((service, supervisor))
 }
 
-#[cfg(feature = "deepseek")]
-fn build_deepseek(config: &Config) -> Result<Arc<dyn ModelPort>, Box<dyn std::error::Error>> {
-    let api_key = config
-        .deepseek_api_key
-        .clone()
-        .filter(|key| !key.trim().is_empty())
-        .ok_or("DEEPSEEK_API_KEY is required when DSH_MODEL=deepseek")?;
-    let model =
-        dsh_infra::DeepSeekModel::new(api_key, config.model_base_url.clone(), "deepseek-chat")?;
-    Ok(Arc::new(model))
-}
-
-#[cfg(not(feature = "deepseek"))]
-fn build_deepseek(_config: &Config) -> Result<Arc<dyn ModelPort>, Box<dyn std::error::Error>> {
-    Err("DSH_MODEL=deepseek requires building with --features deepseek".into())
+/// 启动环境决定的初始渠道：仅在 `models.json` 不存在时落盘一次。
+fn seed_channels(config: &Config) -> Vec<ModelChannel> {
+    let updated_at = dsh_types::now_rfc3339();
+    match config.model {
+        ModelChoice::Fake => vec![ModelChannel {
+            channel_code: "default".to_owned(),
+            display_name: "Fake Model".to_owned(),
+            provider_code: "fake".to_owned(),
+            model_code: Some("fake".to_owned()),
+            base_url: None,
+            api_key_ref: None,
+            protocol: "openai".to_owned(),
+            enabled: true,
+            updated_at,
+        }],
+        ModelChoice::DeepSeek => vec![ModelChannel {
+            channel_code: "default".to_owned(),
+            display_name: "DeepSeek".to_owned(),
+            provider_code: "deepseek".to_owned(),
+            model_code: Some("deepseek-chat".to_owned()),
+            base_url: Some(config.model_base_url.clone()),
+            api_key_ref: config
+                .deepseek_api_key
+                .clone()
+                .filter(|key| !key.trim().is_empty()),
+            protocol: "openai".to_owned(),
+            enabled: true,
+            updated_at,
+        }],
+    }
 }

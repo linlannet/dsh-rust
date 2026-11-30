@@ -1,0 +1,17 @@
+{
+  "scenario": "http/desktop/013-model-save",
+  "contracts": {
+    "request": "v1/http/desktop/model-save.request.schema.json",
+    "response": "v1/http/desktop/model-setting.response.schema.json"
+  },
+  "origin": "handwritten-sample",
+  "recorded": false,
+  "capturedAt": null,
+  "source": {
+    "repo": null,
+    "commit": null,
+    "endpoint": "POST /api/harness/settings/models"
+  },
+  "normalized": ["updatedAt", "channelCode"],
+  "redacted": ["apiKeyRef", "apiKey", "authorization"]
+}

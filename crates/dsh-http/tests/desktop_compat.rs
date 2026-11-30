@@ -1,25 +1,71 @@
 //! 桌面兼容面 P3/P4 集成测试：会话列表、历史消息、桌面 SSE profile 与按 agentId 取消。
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode};
-use dsh_case::{AgentService, RunRegistry, RunnerConfig, ToolRegistry};
-use dsh_domain::{BoxFuture, ModelPort, ModelRequest, ModelStep, Tool};
+use dsh_case::{AgentService, ModelRuntime, RunRegistry, RunnerConfig, ToolRegistry};
+use dsh_domain::{
+    BoxFuture, DiscoveryRequest, ModelDiscovery, ModelPort, ModelRequest, ModelStep, ModelStore,
+    ModelsSnapshot, Tool,
+};
 use dsh_http::{AppState, AuthConfig, build_router};
 use dsh_infra::{
     EchoTool, FakeModel, FakeScript, InMemorySessionEventLog, InMemorySessionRepository,
+    RuntimeModelFactory,
 };
 use dsh_types::{
-    Error, QuestionDecision, QuestionItem, QuestionStatus, QuestionTicket, RunId, TenantId,
-    now_rfc3339,
+    Error, ErrorCode, QuestionDecision, QuestionItem, QuestionStatus, QuestionTicket, RunId,
+    TenantId, now_rfc3339,
 };
 use serde_json::Value;
 use tower::ServiceExt;
 
-fn app_with_model(model: Arc<dyn ModelPort>) -> (Router, AppState) {
+#[derive(Default)]
+struct MemStore {
+    state: Mutex<Option<ModelsSnapshot>>,
+}
+
+impl ModelStore for MemStore {
+    fn load(&self) -> Result<Option<ModelsSnapshot>, Error> {
+        Ok(self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone())
+    }
+
+    fn save(&self, snapshot: &ModelsSnapshot) -> Result<(), Error> {
+        *self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(snapshot.clone());
+        Ok(())
+    }
+}
+
+struct StubDiscovery;
+
+impl ModelDiscovery for StubDiscovery {
+    fn discover<'a>(
+        &'a self,
+        request: DiscoveryRequest,
+    ) -> BoxFuture<'a, Result<Vec<String>, Error>> {
+        Box::pin(async move {
+            if request.base_url.trim().is_empty() {
+                return Err(Error::new(ErrorCode::InvalidRequest, "Base URL 不能为空"));
+            }
+            Ok(vec!["a".to_owned(), "b".to_owned()])
+        })
+    }
+}
+
+fn app_with_model_and_models(
+    model: Arc<dyn ModelPort>,
+    models: Option<Arc<ModelRuntime>>,
+) -> (Router, AppState) {
     let registry = ToolRegistry::default();
     registry.register(Arc::new(EchoTool) as Arc<dyn Tool>);
     let service = Arc::new(AgentService::new(
@@ -30,8 +76,15 @@ fn app_with_model(model: Arc<dyn ModelPort>) -> (Router, AppState) {
         Arc::new(RunRegistry::default()),
         RunnerConfig::default(),
     ));
-    let state = AppState::new(service);
+    let mut state = AppState::new(service);
+    if let Some(models) = models {
+        state = state.with_models(models, Arc::new(StubDiscovery));
+    }
     (build_router(state.clone()), state)
+}
+
+fn app_with_model(model: Arc<dyn ModelPort>) -> (Router, AppState) {
+    app_with_model_and_models(model, None)
 }
 
 fn app() -> Router {
@@ -367,23 +420,117 @@ async fn workspaces_without_root_return_empty() {
 }
 
 #[tokio::test]
-async fn model_settings_are_read_only_and_listed() {
-    let app = app();
+async fn model_settings_runtime_round_trip() {
+    let models = Arc::new(ModelRuntime::bootstrap(
+        Arc::new(RuntimeModelFactory::default()),
+        Arc::new(MemStore::default()),
+        Vec::new(),
+    ));
+    let app = app_with_model_and_models(Arc::new(FakeModel::new(FakeScript::Echo)), Some(models)).0;
+
     let (status, _headers, json) =
         send(app.clone(), "GET", "/api/harness/settings/models", None).await;
     assert_eq!(status, StatusCode::OK, "{json}");
-    assert_eq!(json["data"][0]["modelCode"], "fake");
+    assert_eq!(json["data"], serde_json::json!([]));
 
-    for (method, uri) in [
-        ("POST", "/api/harness/settings/models"),
-        ("POST", "/api/harness/settings/models/active"),
-        ("DELETE", "/api/harness/settings/models/default"),
-    ] {
-        let body = (method == "POST").then_some("{}");
-        let (status, _headers, json) = send(app.clone(), method, uri, body).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {json}");
-        assert_eq!(json["code"], "A0400", "{uri}");
-    }
+    let body = r#"{"channelCode":"deepseek","displayName":"DeepSeek","providerCode":"deepseek","modelCode":"deepseek-chat","baseUrl":"https://api.deepseek.com","apiKeyRef":"sk-demo","protocol":"openai","enabled":true}"#;
+    let (status, _headers, json) = send(
+        app.clone(),
+        "POST",
+        "/api/harness/settings/models",
+        Some(body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["data"]["channelCode"], "deepseek");
+    assert_eq!(json["data"]["active"], true);
+    assert_eq!(json["data"]["apiKeyRef"], "sk-demo");
+
+    let (status, _headers, json) =
+        send(app.clone(), "GET", "/api/harness/settings/models", None).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["data"].as_array().map(Vec::len), Some(1));
+    assert_eq!(json["data"][0]["modelCode"], "deepseek-chat");
+
+    // 运行时模型只回显四项展示字段，不含 key/baseUrl。
+    let (status, _headers, json) =
+        send(app.clone(), "GET", "/api/harness/runtime/models", None).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["data"][0]["modelCode"], "deepseek-chat");
+    assert!(json["data"][0]["baseUrl"].is_null());
+    assert!(json["data"][0]["apiKeyRef"].is_null());
+
+    let (status, _headers, json) = send(
+        app.clone(),
+        "POST",
+        "/api/harness/settings/models/active",
+        Some(r#"{"channelCode":"deepseek"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["data"]["active"], true);
+
+    let (status, _headers, json) = send(
+        app.clone(),
+        "POST",
+        "/api/harness/settings/models/active",
+        Some(r#"{"channelCode":"nope"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["code"], "A0400");
+
+    let (status, _headers, json) = send(
+        app.clone(),
+        "DELETE",
+        "/api/harness/settings/models/deepseek",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert!(json["data"].is_null());
+
+    let (status, _headers, json) =
+        send(app.clone(), "GET", "/api/harness/settings/models", None).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["data"], serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn model_discover_proxies_upstream_and_rejects_blank_base_url() {
+    let models = Arc::new(ModelRuntime::bootstrap(
+        Arc::new(RuntimeModelFactory::default()),
+        Arc::new(MemStore::default()),
+        Vec::new(),
+    ));
+    let app = app_with_model_and_models(Arc::new(FakeModel::new(FakeScript::Echo)), Some(models)).0;
+
+    let (status, _headers, json) = send(
+        app.clone(),
+        "POST",
+        "/api/harness/settings/models/discover",
+        Some(r#"{"baseUrl":"https://api.example.com","protocol":"openai"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["data"], serde_json::json!(["a", "b"]));
+
+    let (status, _headers, json) = send(
+        app.clone(),
+        "POST",
+        "/api/harness/settings/models/discover",
+        Some(r#"{"baseUrl":"  "}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(json["code"], "A0400");
+}
+
+#[tokio::test]
+async fn model_endpoints_require_runtime() {
+    let (status, _headers, json) = send(app(), "GET", "/api/harness/settings/models", None).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{json}");
+    assert_eq!(json["code"], "A0503");
 }
 
 #[tokio::test]

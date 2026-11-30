@@ -56,8 +56,8 @@ dsh-rust 用 Rust 复刻 DeepSeek Harness 的核心形态。0.2.3 交付：
 - **鉴权与多租户**：多 API Key（`X-API-Key`/`Bearer`）、管理端点与免鉴权白名单；`X-Tenant-Id` 行级隔离会话、事件与插件配置。
 - **长期运行**：事件归档/清理、会话 JSONL 导出、只读审计视图；`sqlite`/`memory` 存储后端可切换。
 - **插件治理**：清单验签、权限与路径校验、宿主实例池、单插件热重载、插件事件进入会话事件流与桌面 SSE。
-- **原生能力保留**：ReAct 闭环、SQLite 持久化与续跑、事件回放、FakeModel/DeepSeek 双轨、`echo`/`clock`/`read_file` 与插件宿主。
-- **契约冻结**：`CONTRACT_VERSION = 1.0.0`，65 schema / 149 refs / 28 fixtures，validate 与 openapi check 全绿。
+- **原生能力保留**：ReAct 闭环、SQLite 持久化与续跑、事件回放、FakeModel 默认 + 任意 OpenAI 兼容渠道（运行时配置）、`echo`/`clock`/`read_file` 与插件宿主。
+- **契约冻结**：`CONTRACT_VERSION = 1.0.0`，70 schema / 159 refs / 32 fixtures，validate 与 openapi check 全绿。
 
 本版本**不包含**：数字人、设备配对、连接器、A2A、协作、频道、bot 等 T2 高级域的真实实现（仅降级空态）；插件签名为共享密钥 HMAC，容器隔离仅交付 `process`。详见 `docs/0.2.3/spec.md`。
 
@@ -116,17 +116,18 @@ curl -s 'http://127.0.0.1:8090/api/sessions/sess-xxx/events?afterSeq=0&limit=200
 | 环境变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `DSH_BIND_ADDR` | `127.0.0.1:8090` | 监听地址 |
-| `DSH_MODEL` | `fake` | `fake` / `deepseek` |
+| `DSH_MODEL` | `fake` | `fake` / `deepseek`（决定首个种子渠道） |
 | `DSH_FAKE_SCRIPT` | `echo` | `echo` / `tool` |
 | `DSH_MAX_STEPS` | `8` | ReAct 步数上限 |
 | `DSH_TOOL_TIMEOUT_MS` | `5000` | 单次工具超时 |
 | `DSH_MODEL_TIMEOUT_MS` | `60000` | 模型超时 |
 | `DSH_WORKSPACE_ROOT` | 当前目录 | `read_file` 允许根 |
 | `DSH_READ_FILE_MAX_BYTES` | `262144` | 单文件读取上限 |
-| `DSH_MODEL_BASE_URL` | `https://api.deepseek.com` | 仅 deepseek |
-| `DEEPSEEK_API_KEY` | 无 | 仅 deepseek；缺失启动失败 |
+| `DSH_MODEL_BASE_URL` | `https://api.deepseek.com` | deepseek 种子渠道的基址（可运行时修改） |
+| `DEEPSEEK_API_KEY` | 无 | deepseek 种子渠道的初始 Key（可在模型页修改） |
 | `DSH_STORE` | `sqlite` | `sqlite` / `memory`；`memory` 为回滚通道 |
 | `DSH_DB_PATH` | `./data/dsh-rust.db` | 数据库路径，目录不存在则创建 |
+| `DSH_MODELS_FILE` | 与数据库同目录的 `models.json` | 模型渠道配置（保存/激活落盘，Unix 0600） |
 | `DSH_STREAM_BUDGET_BYTES` | `8388608` | 单 run SSE 字节预算 |
 | `DSH_PLUGIN_HOST_CMD` | 空 | 宿主可执行文件；不配置则不启动宿主 |
 | `DSH_PLUGIN_HOST_ARGS` | 空 | 宿主参数，空白分隔、按数组传递 |
@@ -152,11 +153,13 @@ curl -s 'http://127.0.0.1:8090/api/sessions/sess-xxx/events?afterSeq=0&limit=200
 | `DSH_PLUGIN_HOST_INSTANCES` | `1` | 宿主实例数（至少 1） |
 | `DSH_PLUGIN_CONTAINER_MODE` | `process` | `none` / `process`（`docker` 未实现） |
 
-启用 DeepSeek：
+启用 DeepSeek（启动环境只决定首个渠道，之后可在桌面「设置 → 模型」运行时增删改，无需重启）：
 
 ```bash
-DEEPSEEK_API_KEY=... DSH_MODEL=deepseek cargo run -p dsh-runtime --features deepseek
+DEEPSEEK_API_KEY=... DSH_MODEL=deepseek cargo run -p dsh-runtime
 ```
+
+模型设置写入 `DSH_MODELS_FILE`（默认 `./data/models.json`，Unix 0600）；`GET /api/harness/runtime/models` 仅返回启用且已选模型的渠道，不含 API Key 与基址。
 
 ### 2.5 测试与校验
 
@@ -182,7 +185,7 @@ apps/dsh-runtime        配置、装配、axum::serve、优雅关闭
         │        └── dsh-domain   Session、ModelPort、Tool、RunEvent
         │                    │
         │                    └── dsh-types   契约类型、错误模型、ID
-        └── dsh-infra      FakeModel/DeepSeek、内置工具、文件沙箱、内存存储
+        └── dsh-infra      FakeModel/OpenAI 兼容模型、内置工具、文件沙箱、内存存储
 ```
 
 依赖方向固定为 `http → case → domain → types`，`infra → domain`，`plugin-host → domain → types`；`dsh-types` 不依赖其它 workspace crate。
@@ -309,7 +312,7 @@ dsh-runtime --bind 127.0.0.1:0 --api-key <随机 key> --data-dir <appdata>
 | 异步 | Tokio 1（rt-multi-thread/macros/time/sync/net/signal） |
 | 序列化 | serde 1 + serde_json 1 |
 | 日志 | tracing 0.1 + tracing-subscriber 0.3 |
-| DeepSeek | reqwest 0.12（可选 feature `deepseek`，rustls） |
+| 模型 | reqwest 0.12（OpenAI 兼容渠道，rustls；`deepseek` 为空 feature） |
 | 存储 | rusqlite 0.40（`bundled`，仅 `dsh-infra`）+ `spawn_blocking` 桥接 |
 | 契约校验 | Node.js + `contracts/tools/*.mjs` |
 
@@ -321,8 +324,8 @@ dsh-runtime --bind 127.0.0.1:0 --api-key <随机 key> --data-dir <appdata>
 | --- | --- | --- |
 | 格式 | `cargo fmt --all --check` | 通过 |
 | 静态检查 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | 通过 |
-| 测试 | `cargo test --workspace --all-features` | 272 passed |
-| 契约校验 | `node contracts/tools/validate.mjs` | 65 schema / 149 refs / 28 fixtures，0 警告 |
+| 测试 | `cargo test --workspace --all-features` | 306 passed |
+| 契约校验 | `node contracts/tools/validate.mjs` | 70 schema / 159 refs / 32 fixtures，0 警告 |
 | openapi 一致性 | `node contracts/tools/generate-openapi.mjs --check` | 通过 |
 
 CI 见 `.github/workflows/ci.yml`，与上表命令一致。

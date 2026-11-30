@@ -9,7 +9,7 @@ Rust 2024 (1.85+) **Agent Harness**: contract-first Cargo workspace with runnabl
 - `crates/dsh-case` — `AgentService` (ReAct + event log), `ToolRegistry`, `RunRegistry`, `EventSink`, blocking bridge
 - `crates/dsh-http` — Axum routes, DTOs, error mapping, SSE encoding (byte budget), `/api/harness` desktop compat (envelope, CORS, auth, approvals/questions, workspaces, settings, audit), `serve`
 - `crates/dsh-plugin-host` — host process/stdio JSON-RPC, plugin lifecycle/security/instance pool, plugin tools, `ToolHook` bridge, prompt set, hot reload, backoff supervisor; depends on `dsh-domain` + `dsh-types` only
-- `crates/dsh-infra` — FakeModel, DeepSeek (feature `deepseek`), tools, file sandbox, pluggable storage backends (sqlite/memory), event maintenance
+- `crates/dsh-infra` — FakeModel, OpenAI-compatible model adapter + model config store, tools, file sandbox, pluggable storage backends (sqlite/memory), event maintenance
 - `apps/dsh-runtime` — config, wiring, startup logging, graceful shutdown
 - `contracts/` — `v1` schemas/openapi, fixtures, policy and tooling (single source of truth)
 
@@ -58,6 +58,8 @@ Dependency direction: `http -> case -> domain -> types`; `infra -> domain`; `plu
   - Never log `DSH_PLUGIN_ADMIN_TOKEN`, host args or plugin source contents
 - Persistence conventions:
   - DB path comes from `DSH_DB_PATH` (default `./data/dsh-rust.db`); `DSH_STORE=memory` is the rollback path
+  - Model channel config lives in `DSH_MODELS_FILE` (default `models.json` next to the database), written atomically with Unix mode 0600; `apiKeyRef` is a plaintext key, so never log it or expose it via `runtime/models`
+  - `ModelRuntime` implements `ModelPort`; activation applies to the next step (no run-level lock). Startup env (`DSH_MODEL`/`DEEPSEEK_API_KEY`) only seeds the first channel; runtime writes must go through `ModelRuntime`, never directly to the store
   - Tenant, event archival and cleanup logic live behind the storage ports; new backends implement the same traits
   - DDL lives only in `contracts/v1/persistence/migrations/`; never inline CREATE TABLE in Rust
   - Never bypass `EventLog`: writes go through `append`/`append_many`, reads through `list_after`; raw SQL only inside `dsh-infra`
@@ -67,7 +69,7 @@ Dependency direction: `http -> case -> domain -> types`; `infra -> domain`; `plu
 
 ## Do Not
 - Do not change SSE event names, ordering or terminal semantics without updating contracts and fixtures
-- Do not introduce a real LLM as the default path (FakeModel stays default; DeepSeek is feature-gated)
+- Do not introduce a real LLM as the default path (FakeModel stays default; real channels are opt-in at runtime)
 - Do not bypass the `read_file` sandbox (canonicalize + `starts_with(root)` + size/UTF-8 checks)
 - Do not write session events outside `EventLog` or hand-roll `seq` allocation
 - Do not log secrets (`DEEPSEEK_API_KEY`, tokens)

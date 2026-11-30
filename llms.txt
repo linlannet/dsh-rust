@@ -14,7 +14,7 @@ Key capabilities (v0.2.3):
 - Sidecar contract: `--version/--help/--bind/--api-key/--data-dir`, single-line ready on stdout, SIGTERM graceful shutdown, normalized exit codes
 - Long-running: event archival/cleanup (`DSH_EVENT_RETENTION_DAYS`, archive directory), JSONL export, read-only audit view; pluggable `sqlite` / `memory` storage
 - Plugin governance: HMAC-SHA256 manifest verification, permission/path checks, host instance pool, per-plugin hot reload, `plugin_lifecycle` / `plugin_tool_call` events in the session stream and desktop SSE
-- Models: scriptable FakeModel (default); DeepSeek Chat Completions behind feature `deepseek`
+- Models: scriptable FakeModel (default) plus runtime-configurable OpenAI-compatible channels (config persisted to `models.json`)
 - Tools: `echo`, `clock`, `read_file` (workspace sandbox, UTF-8, 256 KiB, 5s timeout), `ask_user_question`
 - Native SSE: `chunk` / `tool_call` / `done` / `error`; increasing seq, single terminal event, keepalive excluded, byte budget ends with `stream_budget_exceeded`
 - Contract freeze: `CONTRACT_VERSION = 1.0.0`; 65 schemas / 149 refs / 28 fixtures, openapi generated and CI-checked
@@ -38,14 +38,14 @@ Crate map:
 - crates/dsh-case    ReAct orchestration, event buffering, tool/run registries, suspension (approval/question), blocking bridge
 - crates/dsh-http    Axum routes, DTOs, error mapping, SSE encoding, `/api/harness` compat, auth/tenant middleware, audit
 - crates/dsh-plugin-host  stdio JSON-RPC host, lifecycle, security, instance pool, tool bridge, hooks, prompts, hot reload, backoff
-- crates/dsh-infra   FakeModel/DeepSeek, tools, sandbox, pluggable storage (sqlite/memory), event maintenance
+- crates/dsh-infra   FakeModel/OpenAI-compatible model, model config store, tools, sandbox, pluggable storage (sqlite/memory), event maintenance
 - apps/dsh-runtime   executable entry, CLI, configuration, graceful shutdown
 - contracts/         v1 schemas/openapi, fixtures, policy, tools
 
 Configuration (env):
 Core: `DSH_BIND_ADDR`, `DSH_MODEL` (fake|deepseek), `DSH_FAKE_SCRIPT` (echo|tool), `DSH_MAX_STEPS`,
 `DSH_TOOL_TIMEOUT_MS`, `DSH_MODEL_TIMEOUT_MS`, `DSH_WORKSPACE_ROOT`, `DSH_READ_FILE_MAX_BYTES`,
-`DSH_MODEL_BASE_URL`, `DEEPSEEK_API_KEY`, `DSH_STORE` (sqlite|memory), `DSH_DB_PATH`, `DSH_STREAM_BUDGET_BYTES`.
+`DSH_MODEL_BASE_URL`, `DEEPSEEK_API_KEY`, `DSH_STORE` (sqlite|memory), `DSH_DB_PATH`, `DSH_MODELS_FILE`, `DSH_STREAM_BUDGET_BYTES`.
 Desktop/auth: `DSH_API_KEY`, `DSH_API_KEYS`, `DSH_API_KEYS_FILE`, `DSH_DEFAULT_TENANT`, `DSH_CORS_ORIGINS`, `DSH_COMPAT_STRICT`.
 Approvals: `DSH_TOOL_POLICY`, `DSH_APPROVAL_TIMEOUT_S` (300), `DSH_APPROVAL_ON_TIMEOUT` (allow|deny).
 Events: `DSH_EVENT_RETENTION_DAYS` (0 = off), `DSH_EVENT_ARCHIVE_BEFORE_CLEAN` (1), `DSH_EVENT_ARCHIVE_DIR` (`./data/archive`).

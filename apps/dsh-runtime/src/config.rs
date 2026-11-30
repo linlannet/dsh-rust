@@ -40,11 +40,11 @@ pub struct Config {
     /// 单 run SSE 字节预算。
     pub stream_budget_bytes: usize,
     /// DeepSeek 密钥。
-    #[cfg_attr(not(feature = "deepseek"), allow(dead_code))]
     pub deepseek_api_key: Option<String>,
     /// DeepSeek 基址。
-    #[cfg_attr(not(feature = "deepseek"), allow(dead_code))]
     pub model_base_url: String,
+    /// 模型渠道配置文件（默认与数据库同目录的 `models.json`）。
+    pub models_file: PathBuf,
     /// 宿主可执行文件；`None` 表示不启用插件宿主。
     pub plugin_host_cmd: Option<String>,
     /// 宿主参数，按数组传递，不经 shell。
@@ -151,6 +151,15 @@ impl Config {
         if db_path.as_os_str().is_empty() {
             return Err("DSH_DB_PATH must not be empty".to_owned());
         }
+        let models_file = optional_env("DSH_MODELS_FILE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                db_path
+                    .parent()
+                    .filter(|parent| !parent.as_os_str().is_empty())
+                    .unwrap_or_else(|| std::path::Path::new("."))
+                    .join("models.json")
+            });
         let stream_budget_bytes = parse_usize(
             "DSH_STREAM_BUDGET_BYTES",
             dsh_http::sse::DEFAULT_STREAM_BUDGET_BYTES,
@@ -270,6 +279,7 @@ impl Config {
             stream_budget_bytes,
             deepseek_api_key: std::env::var("DEEPSEEK_API_KEY").ok(),
             model_base_url: env_or("DSH_MODEL_BASE_URL", "https://api.deepseek.com"),
+            models_file,
             plugin_host_cmd: optional_env("DSH_PLUGIN_HOST_CMD"),
             plugin_host_args: env_or("DSH_PLUGIN_HOST_ARGS", "")
                 .split_whitespace()

@@ -4,6 +4,7 @@
 
 pub mod hook;
 pub mod model;
+pub mod model_channel;
 pub mod ports;
 pub mod prompt;
 pub mod run;
@@ -13,6 +14,9 @@ pub mod tool_registry;
 
 pub use hook::{HookDecision, HookOutcome, ToolHook};
 pub use model::{BoxFuture, ChatMessage, ModelPort, ModelRequest, ModelStep, Role};
+pub use model_channel::{
+    DiscoveryRequest, ModelChannel, ModelDiscovery, ModelFactory, ModelStore, ModelsSnapshot,
+};
 pub use ports::{EventLog, SessionRepository};
 pub use prompt::PromptSource;
 pub use run::{FinishReason, PluginEventPhase, RunEvent, RunStatus, ToolCallStatus, Usage};

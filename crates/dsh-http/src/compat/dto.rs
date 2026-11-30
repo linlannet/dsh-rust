@@ -2,6 +2,7 @@
 //!
 //! P2 阶段定义桌面侧数据形状；P3/P4/P5 再填充真实数据来源。
 
+use dsh_domain::ModelChannel;
 use dsh_types::{AgentId, ApprovalTicket, QuestionAnswer, QuestionTicket};
 use serde::{Deserialize, Serialize};
 
@@ -201,6 +202,88 @@ pub struct ModelSetting {
     /// 更新时间。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
+}
+
+impl ModelSetting {
+    /// 由领域渠道投影为桌面 DTO；`active` 按当前快照判定。
+    pub fn from_channel(channel: &ModelChannel, active: bool) -> Self {
+        Self {
+            channel_code: Some(channel.channel_code.clone()),
+            display_name: Some(channel.display_name.clone()),
+            provider_code: Some(channel.provider_code.clone()),
+            model_code: Some(channel.model_code.clone().unwrap_or_default()),
+            base_url: channel.base_url.clone(),
+            api_key_ref: channel.api_key_ref.clone(),
+            protocol: Some(channel.protocol.clone()),
+            enabled: Some(channel.enabled),
+            active: Some(active),
+            updated_at: Some(channel.updated_at.clone()),
+        }
+    }
+
+    /// 运行时可用模型投影：仅四项展示字段，不含 key/baseUrl。
+    pub fn available(channel: &ModelChannel, active: bool) -> Self {
+        Self {
+            channel_code: Some(channel.channel_code.clone()),
+            display_name: Some(channel.display_name.clone()),
+            provider_code: Some(channel.provider_code.clone()),
+            model_code: Some(channel.model_code.clone().unwrap_or_default()),
+            active: Some(active),
+            ..Default::default()
+        }
+    }
+}
+
+/// `POST /api/harness/settings/models` 请求体。
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveModelSettingRequest {
+    /// 渠道编码；空表示新增并由服务端生成。
+    #[serde(default)]
+    pub channel_code: Option<String>,
+    /// 用户可见名称（必填）。
+    #[serde(default)]
+    pub display_name: String,
+    /// 供应商编码，缺省 `custom`。
+    #[serde(default)]
+    pub provider_code: Option<String>,
+    /// 模型编码。
+    #[serde(default)]
+    pub model_code: Option<String>,
+    /// 上游基址。
+    #[serde(default)]
+    pub base_url: Option<String>,
+    /// API Key（明文）。
+    #[serde(default)]
+    pub api_key_ref: Option<String>,
+    /// 协议编码，缺省 `openai`。
+    #[serde(default)]
+    pub protocol: Option<String>,
+    /// 是否启用。
+    #[serde(default)]
+    pub enabled: bool,
+}
+
+/// `POST /api/harness/settings/models/active` 请求体。
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivateModelSettingRequest {
+    /// 目标渠道编码。
+    pub channel_code: String,
+}
+
+/// `POST /api/harness/settings/models/discover` 请求体。
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoverModelsRequest {
+    /// 上游基址（必填）。
+    pub base_url: String,
+    /// API Key（可选）。
+    #[serde(default)]
+    pub api_key_ref: Option<String>,
+    /// 协议编码（openai/anthropic/ollama）。
+    #[serde(default)]
+    pub protocol: Option<String>,
 }
 
 /// 待审批项，对齐桌面 `RuntimeApproval`。

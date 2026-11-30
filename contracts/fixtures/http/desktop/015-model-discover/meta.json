@@ -1,0 +1,17 @@
+{
+  "scenario": "http/desktop/015-model-discover",
+  "contracts": {
+    "request": "v1/http/desktop/model-discover.request.schema.json",
+    "response": "v1/http/desktop/model-discovery.response.schema.json"
+  },
+  "origin": "handwritten-sample",
+  "recorded": false,
+  "capturedAt": null,
+  "source": {
+    "repo": null,
+    "commit": null,
+    "endpoint": "POST /api/harness/settings/models/discover"
+  },
+  "normalized": [],
+  "redacted": ["apiKeyRef", "apiKey", "authorization"]
+}

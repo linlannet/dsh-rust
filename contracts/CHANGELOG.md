@@ -6,6 +6,9 @@
 
 ### Added
 
+- 新增 `v1/http/desktop/model-save.request.schema.json`、`model-active.request.schema.json`、`model-discover.request.schema.json`、`model-setting.response.schema.json`、`model-discovery.response.schema.json`：模型设置运行时写操作（保存/激活/删除/上游发现）。
+- 新增 4 组 fixtures：模型保存（`http/desktop/013-model-save`）、激活（`014-model-active`）、上游发现（`015-model-discover`）、运行时可用模型（`016-runtime-models`）。
+
 - 新增 `v1/http/desktop/api-key.schema.json`、`api-key.response.schema.json`、`api-keys.response.schema.json` 与 `v1/http/api-key-add.request.schema.json`、`api-key-remove.request.schema.json`：API Key 管理端点契约（仅脱敏视图）。
 - 新增 `v1/http/audit-sessions.response.schema.json` 与 `v1/http/desktop/harness-plugin.response.schema.json`：审计分页与插件动作响应。
 - 新增 6 组 fixtures：API Key 列表/新增/删除（`http/desktop/009-api-keys`、`010-api-key-add`、`011-api-key-remove`）、审计分页（`http/desktop/012-audit-sessions`）、插件热重载（`http/plugins/002-reload`）、插件事件（`persistence/003-plugin-events`）。
@@ -41,6 +44,8 @@
 - 初始化 `fixtures` 样例与 `tools` 校验脚本。
 
 ### Changed
+
+- 模型设置写接口行为变更：`POST /api/harness/settings/models`、`POST /api/harness/settings/models/active`、`POST /api/harness/settings/models/discover`、`DELETE /api/harness/settings/models/{channelCode}` 由恒定 `A0400`（提示重启）改为真实执行并返回统一信封；`GET /api/harness/runtime/models` 仅返回启用且 `modelCode` 非空的渠道，且不含 `apiKeyRef`/`baseUrl`。
 
 - `DSH_STORE` 改为从 `StorageRegistry` 选择后端（内置 `sqlite`/`memory`），未知值在配置阶段报错并列出可选名称；行为与 0.2.2 一致。
 

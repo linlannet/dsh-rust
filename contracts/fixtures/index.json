@@ -356,6 +356,62 @@
         "rust"
       ],
       "status": "handwritten-sample"
+    },
+    {
+      "id": "http.desktop.013-model-save",
+      "path": "http/desktop/013-model-save",
+      "tags": [
+        "desktop",
+        "http",
+        "models"
+      ],
+      "appliesTo": [
+        "rust",
+        "java"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.desktop.014-model-active",
+      "path": "http/desktop/014-model-active",
+      "tags": [
+        "desktop",
+        "http",
+        "models"
+      ],
+      "appliesTo": [
+        "rust",
+        "java"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.desktop.015-model-discover",
+      "path": "http/desktop/015-model-discover",
+      "tags": [
+        "desktop",
+        "http",
+        "models"
+      ],
+      "appliesTo": [
+        "rust",
+        "java"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.desktop.016-runtime-models",
+      "path": "http/desktop/016-runtime-models",
+      "tags": [
+        "desktop",
+        "http",
+        "models"
+      ],
+      "appliesTo": [
+        "rust",
+        "java"
+      ],
+      "status": "handwritten-sample"
     }
   ]
 }

@@ -1,0 +1,12 @@
+{
+  "code": "00000",
+  "info": "ok",
+  "data": [
+    {
+      "channelCode": "deepseek",
+      "displayName": "DeepSeek",
+      "providerCode": "deepseek",
+      "modelCode": "deepseek-chat"
+    }
+  ]
+}

@@ -13,8 +13,8 @@ use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, delete, get, patch, post};
 use axum::{Json, Router};
-use dsh_case::{AgentService, CollectSink, EventSink, RunRequest, ToolPolicyRuntime};
-use dsh_domain::RunEvent;
+use dsh_case::{AgentService, CollectSink, EventSink, ModelRuntime, RunRequest, ToolPolicyRuntime};
+use dsh_domain::{ModelDiscovery, RunEvent};
 use dsh_plugin_host::{InstallRequest, PluginHostService, RuntimeType};
 use dsh_types::{AgentId, ContentBlock, PluginId, PluginStatus, RunId, ToolPolicy};
 
@@ -59,6 +59,10 @@ pub struct AppState {
     pub workspace_root: Option<PathBuf>,
     /// 运行期工具策略；`None` 表示未启用策略判定与审批。
     pub policy: Option<Arc<ToolPolicyRuntime>>,
+    /// 运行期模型设置；`None` 表示未启用，模型端点返回 `A0503`。
+    pub models: Option<Arc<ModelRuntime>>,
+    /// 上游模型发现；与 `models` 一并注入。
+    pub discovery: Option<Arc<dyn ModelDiscovery>>,
 }
 
 impl AppState {
@@ -77,6 +81,8 @@ impl AppState {
             agent_runs: Arc::new(Mutex::new(HashMap::new())),
             workspace_root: None,
             policy: None,
+            models: None,
+            discovery: None,
         }
     }
 
@@ -133,6 +139,17 @@ impl AppState {
         self
     }
 
+    /// 注入运行期模型设置与上游模型发现。
+    pub fn with_models(
+        mut self,
+        models: Arc<ModelRuntime>,
+        discovery: Arc<dyn ModelDiscovery>,
+    ) -> Self {
+        self.models = Some(models);
+        self.discovery = Some(discovery);
+        self
+    }
+
     /// 判断给定 Origin 是否允许回显：白名单为空时允许任意 Origin。
     pub fn cors_allowed(&self, origin: &str) -> bool {
         self.cors_origins.is_empty() || self.cors_origins.iter().any(|o| o == origin)
@@ -180,19 +197,19 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             crate::routes::SETTINGS_MODELS,
-            get(compat::settings::list_models).post(compat::settings::model_write_rejected),
+            get(compat::settings::list_models).post(compat::settings::save_model_setting),
         )
         .route(
             crate::routes::SETTINGS_MODELS_ACTIVE,
-            post(compat::settings::model_write_rejected),
+            post(compat::settings::activate_model_setting),
         )
         .route(
             crate::routes::SETTINGS_MODELS_DISCOVER,
-            post(compat::settings::model_write_rejected),
+            post(compat::settings::discover_models),
         )
         .route(
             crate::routes::SETTINGS_MODEL_ITEM,
-            delete(compat::settings::model_write_rejected),
+            delete(compat::settings::delete_model_setting),
         )
         .route(
             crate::routes::RUNTIME_MODELS,

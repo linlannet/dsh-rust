@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.model-setting.response",
+  "title": "DesktopModelSettingEnvelope",
+  "description": "POST /api/harness/settings/models 与 /active 响应：统一信封包裹保存/激活后的单条模型渠道。",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "properties": {
+        "data": { "$ref": "model-setting.schema.json" }
+      }
+    }
+  ]
+}

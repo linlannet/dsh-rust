@@ -56,8 +56,8 @@ All changes are recorded in [CHANGELOG](./CHANGELOG.md). This README keeps only 
 - **Authentication and multi-tenancy**: multiple API keys (`X-API-Key`/`Bearer`), management endpoints and an allowlist; `X-Tenant-Id` provides row-level isolation for sessions, events and plugin configuration.
 - **Long-running operation**: event archival/cleanup, JSONL session export, read-only audit view; `sqlite`/`memory` backends are switchable.
 - **Plugin governance**: manifest verification, permission and path checks, host instance pool, per-plugin hot reload, plugin events in the session stream and desktop SSE.
-- **Native capabilities retained**: ReAct loop, SQLite persistence and continuation, event replay, FakeModel/DeepSeek paths, `echo`/`clock`/`read_file` and the plugin host.
-- **Contract freeze**: `CONTRACT_VERSION = 1.0.0`, 65 schemas / 149 refs / 28 fixtures; validate and openapi check pass.
+- **Native capabilities retained**: ReAct loop, SQLite persistence and continuation, event replay, FakeModel by default plus runtime-configurable OpenAI-compatible channels, `echo`/`clock`/`read_file` and the plugin host.
+- **Contract freeze**: `CONTRACT_VERSION = 1.0.0`, 70 schemas / 159 refs / 32 fixtures; validate and openapi check pass.
 
 Not included: real implementations of T2 advanced domains (digital humans, devices, connectors, A2A, collaboration, channels, bots) — only degraded empty states; plugin signing uses shared-key HMAC and container isolation ships `process` only. See `docs/0.2.3/spec.md`.
 
@@ -111,17 +111,18 @@ Run with `DSH_FAKE_SCRIPT=tool` to trigger a `clock` tool call followed by a sum
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `DSH_BIND_ADDR` | `127.0.0.1:8090` | Listen address |
-| `DSH_MODEL` | `fake` | `fake` / `deepseek` |
+| `DSH_MODEL` | `fake` | `fake` / `deepseek` (selects the initial seed channel) |
 | `DSH_FAKE_SCRIPT` | `echo` | `echo` / `tool` |
 | `DSH_MAX_STEPS` | `8` | ReAct step limit |
 | `DSH_TOOL_TIMEOUT_MS` | `5000` | Per-tool timeout |
 | `DSH_MODEL_TIMEOUT_MS` | `60000` | Model timeout |
 | `DSH_WORKSPACE_ROOT` | current dir | `read_file` root |
 | `DSH_READ_FILE_MAX_BYTES` | `262144` | Read limit |
-| `DSH_MODEL_BASE_URL` | `https://api.deepseek.com` | deepseek only |
-| `DEEPSEEK_API_KEY` | none | deepseek only; startup fails if missing |
+| `DSH_MODEL_BASE_URL` | `https://api.deepseek.com` | Base URL of the deepseek seed channel (editable at runtime) |
+| `DEEPSEEK_API_KEY` | none | Initial key of the deepseek seed channel (editable in the model page) |
 | `DSH_STORE` | `sqlite` | `sqlite` / `memory`; `memory` is the rollback path |
 | `DSH_DB_PATH` | `./data/dsh-rust.db` | Database path; parent directory is created |
+| `DSH_MODELS_FILE` | `models.json` next to the database | Model channel config (saved/activated to disk, Unix 0600) |
 | `DSH_STREAM_BUDGET_BYTES` | `8388608` | Per-run SSE byte budget |
 | `DSH_PLUGIN_HOST_CMD` | empty | Host executable; unset means no host |
 | `DSH_PLUGIN_HOST_ARGS` | empty | Host args, whitespace-separated, passed as an array |
@@ -148,8 +149,10 @@ Run with `DSH_FAKE_SCRIPT=tool` to trigger a `clock` tool call followed by a sum
 | `DSH_PLUGIN_CONTAINER_MODE` | `process` | `none` / `process` (`docker` not implemented) |
 
 ```bash
-DEEPSEEK_API_KEY=... DSH_MODEL=deepseek cargo run -p dsh-runtime --features deepseek
+DEEPSEEK_API_KEY=... DSH_MODEL=deepseek cargo run -p dsh-runtime
 ```
+
+The startup environment only determines the initial channel. Afterwards channels can be added, edited, activated or deleted at runtime from the desktop "Settings → Models" page without restarting. Writes go to `DSH_MODELS_FILE` (default `./data/models.json`, Unix 0600); `GET /api/harness/runtime/models` returns only enabled channels with a model code and never exposes the API key or base URL.
 
 ### 2.5 Test and validate
 
@@ -175,7 +178,7 @@ apps/dsh-runtime        config, wiring, axum::serve, graceful shutdown
         │        └── dsh-domain   Session, ModelPort, Tool, RunEvent
         │                    │
         │                    └── dsh-types   contract types, errors, IDs
-        └── dsh-infra      FakeModel/DeepSeek, built-in tools, sandbox, memory stores
+        └── dsh-infra      FakeModel/OpenAI-compatible model, built-in tools, sandbox, memory stores
 ```
 
 Dependency direction: `http → case → domain → types`; `infra → domain`; `plugin-host → domain → types`; `dsh-types` has no workspace dependencies.
@@ -284,7 +287,7 @@ Change flow: schema → fixture → `dsh-types` → `contracts/CHANGELOG.md`.
 | Async | Tokio 1 |
 | Serialization | serde 1 + serde_json 1 |
 | Logging | tracing 0.1 + tracing-subscriber 0.3 |
-| DeepSeek | reqwest 0.12 (optional `deepseek` feature, rustls) |
+| Models | reqwest 0.12 (OpenAI-compatible channels, rustls; `deepseek` is a no-op feature) |
 | Storage | rusqlite 0.40 (`bundled`, `dsh-infra` only) with a `spawn_blocking` bridge |
 | Contract tooling | Node.js + `contracts/tools/*.mjs` |
 
@@ -296,8 +299,8 @@ Change flow: schema → fixture → `dsh-types` → `contracts/CHANGELOG.md`.
 | --- | --- |
 | `cargo fmt --all --check` | Passing |
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | Passing |
-| `cargo test --workspace --all-features` | 272 passed |
-| `node contracts/tools/validate.mjs` | 65 schemas / 149 refs / 28 fixtures, 0 warnings |
+| `cargo test --workspace --all-features` | 306 passed |
+| `node contracts/tools/validate.mjs` | 70 schemas / 159 refs / 32 fixtures, 0 warnings |
 | `node contracts/tools/generate-openapi.mjs --check` | Passing |
 
 ---

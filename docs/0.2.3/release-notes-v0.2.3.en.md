@@ -1,6 +1,6 @@
 # dsh-rust v0.2.3 Release Notes (P17 Closure)
 
-> Status: **P1–P17 complete (desktop Managed launch coordinated); release actions pending** | Release date: to be coordinated with `dsh-desktop` | Previous version: v0.2.2
+> Status: **P1–P18 complete (desktop Managed launch coordinated, GUI smoke passed); tagging/publishing pending** | Release date: to be coordinated with `dsh-desktop` | Previous version: v0.2.2
 >
 > Contract version: `1.0.0` (frozen in P16) | Product version: `0.2.3`
 >
@@ -16,6 +16,7 @@
 6. **Authentication and multi-tenancy**: multiple API keys, `X-API-Key`/`Bearer` support, management endpoints and an unauthenticated allowlist; row-level `tenant_id` isolation for sessions, events and plugin configuration.
 7. **Long-running operation**: time-based event archiving/cleanup, JSONL session export and a read-only audit view; `sqlite`/`memory` storage backends are switchable.
 8. **Plugin governance**: manifest signature verification, permission and path checks, a host instance pool, per-plugin hot reload, and plugin lifecycle/tool-call events in the session event stream and desktop SSE.
+9. **Runtime model settings**: channels are generalized to any OpenAI-compatible service. The desktop "Settings → Models" page can add/edit/enable/delete channels and sync upstream model lists; config is atomically persisted to `models.json` (Unix 0600) and survives restarts, and activation takes effect on the next step without changing startup env or restarting the service.
 
 ## 2. New Capabilities
 
@@ -34,8 +35,11 @@
 | POST | `/api/harness/plugins/analyze-jar｜analyze-maven` | Plugin analysis (readable notice in this version) |
 | GET/POST | `/api/agent/workspaces` | List/create workspaces within the sandbox-root whitelist |
 | PATCH/DELETE | `/api/agent/workspaces/{name}` | Rename/delete a workspace |
-| GET/POST | `/api/harness/settings/models` | Read model settings; writes return `A0400` with a restart hint |
-| GET | `/api/harness/runtime/models` | Runtime available models |
+| GET/POST | `/api/harness/settings/models` | List/add-or-update model channels (effective at runtime, persisted to `DSH_MODELS_FILE`) |
+| POST | `/api/harness/settings/models/active` | Switch the active channel |
+| POST | `/api/harness/settings/models/discover` | Proxy the upstream model list (openai/anthropic/ollama) |
+| DELETE | `/api/harness/settings/models/{channelCode}` | Delete a channel; deleting the active one promotes the first enabled channel |
+| GET | `/api/harness/runtime/models` | Runtime available models (enabled with a model code; no key/baseUrl) |
 | GET | `/api/harness/channels/presets` | Channel presets (empty in this version) |
 
 Unmatched `/api/harness/*` requests return an empty payload with `X-DSH-Degraded: 1`; with `DSH_COMPAT_STRICT=1` they return 404. CORS allows `GET/POST/PUT/PATCH/DELETE/OPTIONS`, so desktop workspace rename works.
@@ -112,7 +116,7 @@ Unmatched `/api/harness/*` requests return an empty payload with `X-DSH-Degraded
 
 - `CONTRACT_VERSION`, `contracts/VERSION`, `fixtures/index.json` and OpenAPI `info.version` are all `1.0.0`.
 - Existing `contracts/v1` schemas/fields are unchanged; new capabilities are additive; native endpoints remain on the original track.
-- Contract stats: **65 schemas / 149 refs / 28 fixtures / 0 warnings**.
+- Contract stats: **70 schemas / 159 refs / 32 fixtures / 0 warnings**.
 
 ### 2.10 New Configuration
 
@@ -171,10 +175,11 @@ The desktop only relies on streaming with the `message` body and the `/api/harne
 | --- | --- |
 | `cargo fmt --all -- --check` | Pass |
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | Pass |
-| `cargo test --workspace --all-features` | **272 passed / 0 failed** |
-| `node contracts/tools/validate.mjs` | **65 schemas / 149 refs / 28 fixtures / 0 warnings** |
+| `cargo test --workspace --all-features` | **306 passed / 0 failed** |
+| `node contracts/tools/validate.mjs` | **70 schemas / 159 refs / 32 fixtures / 0 warnings** |
 | `node contracts/tools/generate-openapi.mjs --check` | No diff |
-| `sidecar-smoke` (Unix) | spawn → ready → 401/200 → SIGTERM → exit 0 |
+| `sidecar-smoke` (Unix) | spawn → ready → auth 401/200 → SIGTERM → exit 0; with MockHost enabled the host child is reaped too |
+| Desktop GUI smoke (ManagedRust) | dev build launch → chat → approval suspend/resume → `done` → graceful exit, no orphan process |
 | Layering check | `dsh-domain` has no tokio/axum/rusqlite |
 | Endpoint debugging | Health, sessions, SSE, tools, approvals and auth behave as expected |
 
@@ -196,8 +201,8 @@ The desktop only relies on streaming with the `message` body and the `/api/harne
 
 ## 6. Known Limitations
 
-- DeepSeek is not yet tested against a real model; FakeModel remains the default. Real models require `--features deepseek` and `DEEPSEEK_API_KEY`.
-- Desktop approval/question/multi-tenant UI must be merged in the `dsh-desktop` repository; this repository delivers the rust-side contracts and endpoints only.
+- DeepSeek and other real models are not end-to-end tested yet; FakeModel remains the default. The startup environment only selects the seed channel, which can be switched at runtime from the model page.
+- Desktop approval/question UI and Managed (Java/Rust) launch ship with `dsh-desktop` 0.2.3 and passed GUI smoke testing; the multi-tenant UI remains a later version.
 - Plugin signing uses a shared-key HMAC-SHA256 (no new dependency in this version), not a public-key trust chain; a distribution trust system would require replacement.
 - Container isolation ships `process` only; `docker` and other runtimes are reserved interfaces.
 - T2 advanced domains (digital humans, devices, A2A, collaboration, channels, bots, etc.) are degraded empty states, not real implementations.

@@ -1,6 +1,6 @@
 # DeepSeek Harness Rust v0.2.3 任务清单：桌面接入 + 能力补全
 
-> 依赖：0.2.2 ｜ 覆盖：`spec.md` §2–§8（验收 A1–A23）｜ 状态：P1–P17 已完成（三仓协同收口）
+> 依赖：0.2.2 ｜ 覆盖：`spec.md` §2–§8（验收 A1–A23）｜ 状态：P1–P18 已完成（三仓协同收口）
 >
 > **范围声明**：本版吸收原 0.2.4 与「后续」的全部已知范围——审批矩阵、人工介入、完整鉴权、多租户、事件治理、可插拔存储、插件安全、宿主多实例/热重载、会话导出审计、插件事件流扩展、契约冻结 1.0.0。不再保留独立的 0.2.4 / 后续版本。
 >
@@ -27,6 +27,7 @@
 | P15 | 插件事件流扩展（session_event + SSE） | A22 通过 | 已完成 |
 | P16 | 契约冻结（全量 fixture + `CONTRACT_VERSION`→1.0.0） | A23 通过 | 已完成 |
 | P17 | 文档、README、全量回归 + 两仓协同发布 | A9 与门禁全绿 | 已完成（三仓协同收口） |
+| P18 | 运行时模型设置（渠道 CRUD/激活/发现 + JSON 落盘） | 模型页全链路通过 | 已完成 |
 
 > **并行提示**：P6 已完成可先行联调；P9（鉴权）/P10（多租户）是横切关注点，建议在 P2 骨架后尽早插入，避免后续端点返工；P11–P15 相对独立可并行；P16 必须等 P1–P15 全绿后收口；P17 最后，且依赖 `dsh-desktop` 协同变更（已完成）。
 
@@ -89,13 +90,13 @@
 > 与 P2–P5 可并行；本阶段全部在 `dsh-rust` 仓库内，不依赖兼容面。**本阶段已完成（rust 侧）。**
 
 - [x] **CLI 解析**（`apps/dsh-runtime/src/cli.rs`）：手写 `std::env::args()`，支持 `--version`/`--help`/`--bind`/`--api-key`/`--data-dir`；未知参数中文报错 + exit 2；单测覆盖各分支
-- [x] **`--version`/`--help` 立即退出**：同步 `fn main` 先解析，命中 `exit(0)`，不建运行时；当前输出 `dsh-runtime 0.2.2`，P17 版本 bump 后变 `0.2.3`
+- [x] **`--version`/`--help` 立即退出**：同步 `fn main` 先解析，命中 `exit(0)`，不建运行时；当前输出 `dsh-runtime 0.2.3`
 - [x] **参数覆盖**：经 `config::EnvOverrides` + `Config::from_env_with`（**未用 `set_var`**——workspace `unsafe_code="forbid"`）；`--data-dir <d>` 展开为 DB + 插件根
 - [x] **SIGTERM 监听**：Unix `tokio::select!` 同时等 `ctrl_c()` + `signal(terminate())`，Windows 仅 `ctrl_c`
 - [x] **ready 行**：main 自行 `bind` → stdout 单行 JSON → `serve_with_listener`；tracing 强制 stderr 保证 ready 为首行
 - [x] **退出码**：配置/绑定错误 exit 1；未知参数 exit 2；优雅关闭 exit 0
-- [x] **`sidecar-smoke`**（`apps/dsh-runtime/tests/sidecar_smoke.rs`，`#![cfg(unix)]`）：spawn → ready → `/health` 200 → SIGTERM → exit 0
-- [ ] smoke 补充：启用 MockHost 后断言「无孤儿插件进程」；P9 鉴权中间件接入后补 401 断言（A10/A11 完整覆盖）
+- [x] **`sidecar-smoke`**（`apps/dsh-runtime/tests/sidecar_smoke.rs`，`#![cfg(unix)]`）：spawn → ready → `/health` 200 → 受保护端点 401/200 → SIGTERM → exit 0
+- [x] smoke 补充：启用 MockHost 后断言「无孤儿插件进程」（`pgrep -P` 记录宿主 pid，退出后 `kill -0` 校验已回收）；P9 鉴权中间件接入后补 401 断言（A10/A11 完整覆盖）
 
 ## P7 审批与权限矩阵
 
@@ -209,6 +210,17 @@
   - 已完成冒烟：dev 构建 ManagedRust 拉起 → 对话 → `clock` 审批挂起 → `ALLOW_ONCE` 恢复 → `done` → 正常退出无孤儿进程（证据：`dsh-desktop/tests/evidence/gui-managed-rust-smoke.json`）
   - 冒烟修复：macOS 正常退出只触发 `RunEvent::Exit`，桌面已在该事件兜底调用 `shutdown_runtime`，sidecar 收到 SIGTERM 并优雅退出
 
+## P18 运行时模型设置
+
+- [x] 契约：新增 `model-save/model-active/model-discover` request、`model-setting.response`、`model-discovery.response` schema 与 fixtures `013`–`016`；OpenAPI 重新生成
+- [x] 领域：`ModelChannel`/`ModelsSnapshot` 与 `ModelFactory`/`ModelDiscovery`/`ModelStore` 端口
+- [x] 用例：`ModelRuntime` 实现 `ModelPort` 热切换；保存/启用/删除规则（生成 channelCode、默认 provider/protocol、自动激活、禁用/删除后晋升、无可用渠道置空）
+- [x] 基础设施：去掉 `deepseek` feature gate、`OpenAiCompatibleModel`、`RuntimeModelFactory`、`HttpModelDiscovery`（openai/anthropic/ollama）、`JsonModelStore`（原子写 + Unix 0600）
+- [x] HTTP：`GET/POST /settings/models`、`POST /active`、`POST /discover`、`DELETE /{channelCode}`、`GET /runtime/models`
+- [x] 装配：`DSH_MODELS_FILE`（默认数据库同目录 `models.json`）、首启种子渠道、同一个 `Arc<ModelRuntime>` 注入 `AgentService` 与 `AppState`
+- [x] 文档：README/发布说明/开发说明/AGENTS 更新「启动环境仅决定种子渠道」与热切换语义
+- [x] 验收：`cargo test --workspace --all-features` 306 passed；契约 70 schema / 159 refs / 32 fixtures
+
 ---
 
 ## 验收与门禁
@@ -217,7 +229,7 @@
 | --- | --- | --- |
 | 1 | `cargo fmt --all --check` | 通过 |
 | 2 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | 通过 |
-| 3 | `cargo test --workspace --all-features` | 全绿，272 passed（0.2.3 收口） |
+| 3 | `cargo test --workspace --all-features` | 全绿，306 passed（0.2.3 收口） |
 | 4 | `node contracts/tools/validate.mjs` | 0 警告 |
 | 5 | `node contracts/tools/generate-openapi.mjs --check` | 无差异 |
 | 6 | 原生契约不回退 | 0.2.1/0.2.2 契约用例全绿 |

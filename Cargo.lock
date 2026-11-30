@@ -169,6 +169,7 @@ name = "dsh-domain"
 version = "0.2.3"
 dependencies = [
  "dsh-types",
+ "serde",
 ]
 
 [[package]]
