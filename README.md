@@ -220,7 +220,7 @@ apps/dsh-runtime        配置、装配、axum::serve、优雅关闭
 | GET/POST | `/api/harness/plugins`、`/api/harness/plugins/install` | 插件列表与安装 |
 | POST | `/api/harness/plugins/activate`、`/{id}/enable｜disable｜reload｜deactivate｜uninstall` | 插件生命周期 |
 | GET/POST/PATCH/DELETE | `/api/agent/workspaces`、`/{name}` | 工作区 CRUD（沙箱根白名单内） |
-| GET/POST | `/api/harness/settings/models`、`/runtime/models`、`/channels/presets` | 模型设置与预设；写操作返回 `A0400` 提示 |
+| GET/POST/DELETE | `/api/harness/settings/models`、`/settings/models/active`、`/settings/models/{channelCode}`、`/runtime/models`、`/channels/presets` | 模型设置：渠道 CRUD、激活、上游模型发现；配置落盘 `DSH_MODELS_FILE` |
 | GET/PUT | `/api/harness/settings/policies` | 工具策略 |
 | GET | `/api/harness/approvals/runtime/pending`、`/api/harness/questions/runtime/pending` | 待审批 / 待回答 |
 | POST | `/api/harness/approvals/runtime/{id}/resolve`、`/{id}/approve｜reject` | 审批裁决 |
@@ -273,7 +273,7 @@ dsh-runtime --bind 127.0.0.1:0 --api-key <随机 key> --data-dir <appdata>
 - 桌面读取 ready 行获取端口，并在后续请求注入 `X-API-Key`。
 - 关闭时先发 SIGTERM，进程在 10s 内退出（exit 0），插件宿主子进程随之退出。
 
-> **桌面 0.2.3 运行时选择**：External 仍优先；Managed 默认拉起内嵌 Java JAR（连接器 / EMIS / Bot / 数字人等能力由 dsh-java 实现），设置 `DSH_AGENT_RUNTIME=rust` 或 `DSH_RUST_BIN` 才切换到本 sidecar；Java 运行时 / JAR 缺失时桌面会自动回退 Rust。Rust sidecar 的模型由启动环境变量 `DSH_MODEL` / `DEEPSEEK_API_KEY` 决定。
+> **桌面 0.2.3 运行时选择**：External 仍优先；Managed 默认拉起内嵌 Java JAR（连接器 / EMIS / Bot / 数字人等能力由 dsh-java 实现），设置 `DSH_AGENT_RUNTIME=rust` 或 `DSH_RUST_BIN` 才切换到本 sidecar；Java 运行时 / JAR 缺失时桌面会自动回退 Rust。Rust sidecar 的模型可在桌面「设置 → 模型」运行时保存、激活或删除，启动环境（`DSH_MODEL` / `DEEPSEEK_API_KEY`）仅决定首个种子渠道，配置落盘 `DSH_MODELS_FILE`。
 
 ### 5.3 鉴权
 
@@ -283,7 +283,7 @@ dsh-runtime --bind 127.0.0.1:0 --api-key <随机 key> --data-dir <appdata>
 
 ### 5.4 能力边界
 
-- T0/T1：会话、消息、流式、取消、插件页、工作区、模型设置读取、审批/提问运行时面均已实现。
+- T0/T1：会话、消息、流式、取消、插件页、工作区、模型设置读写、审批/提问运行时面均已实现。
 - T2：数字人、设备、连接器、A2A、协作、频道、bot 等返回空态并带 `X-DSH-Degraded: 1`；`DSH_COMPAT_STRICT=1` 时改为 404。
 - 桌面审批/提问 UI 与 Managed（Java/Rust）拉起逻辑已随 `dsh-desktop` 0.2.3 同版本交付。
 

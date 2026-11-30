@@ -213,7 +213,7 @@ Dependency direction: `http → case → domain → types`; `infra → domain`; 
 | GET/POST | `/api/harness/plugins`, `/api/harness/plugins/install` | Plugin list and install |
 | POST | `/api/harness/plugins/activate`, `/{id}/enable｜disable｜reload｜deactivate｜uninstall` | Plugin lifecycle |
 | GET/POST/PATCH/DELETE | `/api/agent/workspaces`, `/{name}` | Workspace CRUD (sandbox-root whitelist) |
-| GET/POST | `/api/harness/settings/models`, `/runtime/models`, `/channels/presets` | Model settings and presets; writes return `A0400` |
+| GET/POST/DELETE | `/api/harness/settings/models`, `/settings/models/active`, `/settings/models/{channelCode}`, `/runtime/models`, `/channels/presets` | Model settings: channel CRUD, activation, upstream discovery; persisted to `DSH_MODELS_FILE` |
 | GET/PUT | `/api/harness/settings/policies` | Tool policy |
 | GET | `/api/harness/approvals/runtime/pending`, `/api/harness/questions/runtime/pending` | Pending approvals / questions |
 | POST | `/api/harness/approvals/runtime/{id}/resolve`, `/{id}/approve｜reject` | Approval decisions |
@@ -250,7 +250,7 @@ dsh-runtime --bind 127.0.0.1:0 --api-key <random key> --data-dir <appdata>
 - The desktop reads the ready line for the port and injects `X-API-Key` on subsequent requests.
 - On close, the desktop sends SIGTERM; the process exits within 10s (exit 0) and the plugin host child exits with it.
 
-> **Desktop 0.2.3 runtime selection**: External still wins; Managed launches the embedded Java JAR by default (connectors / EMIS / bots / digital humans are implemented by dsh-java). Set `DSH_AGENT_RUNTIME=rust` or `DSH_RUST_BIN` to switch to this sidecar; the desktop falls back to Rust automatically when the Java runtime / JAR is unavailable. The Rust sidecar model is decided by the spawn-time `DSH_MODEL` / `DEEPSEEK_API_KEY` environment variables.
+> **Desktop 0.2.3 runtime selection**: External still wins; Managed launches the embedded Java JAR by default (connectors / EMIS / bots / digital humans are implemented by dsh-java). Set `DSH_AGENT_RUNTIME=rust` or `DSH_RUST_BIN` to switch to this sidecar; the desktop falls back to Rust automatically when the Java runtime / JAR is unavailable. The Rust sidecar model can be saved, activated or deleted at runtime from the desktop model page; the spawn-time `DSH_MODEL` / `DEEPSEEK_API_KEY` variables only determine the initial seed channel, and channels are persisted to `DSH_MODELS_FILE`.
 
 ### 5.3 Authentication
 
@@ -260,7 +260,7 @@ dsh-runtime --bind 127.0.0.1:0 --api-key <random key> --data-dir <appdata>
 
 ### 5.4 Capability boundaries
 
-- T0/T1: sessions, messages, streaming, cancel, plugin page, workspaces, model settings read, and approval/question runtime surfaces are implemented.
+- T0/T1: sessions, messages, streaming, cancel, plugin page, workspaces, model settings read/write, and approval/question runtime surfaces are implemented.
 - T2: digital humans, devices, connectors, A2A, collaboration, channels and bots return empty states with `X-DSH-Degraded: 1`; with `DSH_COMPAT_STRICT=1` they return 404.
 - Desktop approval/question UI and Managed (Java/Rust) launch logic ship with `dsh-desktop` 0.2.3.
 

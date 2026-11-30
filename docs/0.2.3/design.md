@@ -134,7 +134,7 @@ crates/dsh-http/src/compat/
 ### 3.7 T1 设置面
 
 - `/api/agent/workspaces` CRUD：以配置的工作区根为白名单，越界 `A0400`。
-- `/api/harness/settings/models*`：只读列出可用模型；写操作（切换默认模型等）在本版以内存态生效 + `A0400` 提示「完整模型管理见后续」——注意：模型配置仍由 spawn 时环境变量注入，运行时切换 = 重启 sidecar（Managed 模式）或重启服务（External）。
+- `/api/harness/settings/models*`：渠道 CRUD、激活与上游模型发现。`POST /settings/models` 校验后 upsert，首个启用渠道可自动激活；`POST /settings/models/active` 切换生效渠道；`DELETE /settings/models/{channelCode}` 删除后晋升首个启用渠道；`POST /settings/models/discover` 代理 openai / anthropic / ollama 的模型列表。配置原子落盘 `DSH_MODELS_FILE`（默认与数据库同目录 `models.json`，Unix 0600），激活后下一步即生效；`GET /runtime/models` 仅返回启用且 `modelCode` 非空的渠道，不含 key/baseUrl。
 
 ## 四、鉴权、CORS 与多租户
 

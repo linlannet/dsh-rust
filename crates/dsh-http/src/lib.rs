@@ -38,13 +38,13 @@ pub mod routes {
     pub const WORKSPACES: &str = "/api/agent/workspaces";
     /// 桌面端：工作区重命名/删除。
     pub const WORKSPACE_ITEM: &str = "/api/agent/workspaces/{name}";
-    /// 桌面端：模型设置列表/保存（保存本版拒绝）。
+    /// 桌面端：模型设置列表/保存。
     pub const SETTINGS_MODELS: &str = "/api/harness/settings/models";
-    /// 桌面端：切换默认模型（本版拒绝）。
+    /// 桌面端：切换生效模型。
     pub const SETTINGS_MODELS_ACTIVE: &str = "/api/harness/settings/models/active";
-    /// 桌面端：探测模型（本版拒绝）。
+    /// 桌面端：探测上游模型。
     pub const SETTINGS_MODELS_DISCOVER: &str = "/api/harness/settings/models/discover";
-    /// 桌面端：删除模型（本版拒绝）。
+    /// 桌面端：删除模型渠道。
     pub const SETTINGS_MODEL_ITEM: &str = "/api/harness/settings/models/{channel_code}";
     /// 桌面端：运行时可用模型。
     pub const RUNTIME_MODELS: &str = "/api/harness/runtime/models";
