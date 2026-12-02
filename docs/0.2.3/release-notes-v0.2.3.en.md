@@ -163,7 +163,6 @@ An OpenAI-compatible mock model (`127.0.0.1:28080`) was used while running dsh-r
 | `GET /health` | 200 with product and contract versions | Path not provided |
 | Native `POST /api/agent/message` | Native `content[]`, no envelope | `message` string with envelope |
 | Plugin page | Degrades to `A0503` without a host | Java-native plugins manageable |
-| Model writes | `A0400` with a restart hint | Runtime save supported |
 | Workspaces | Directories under the sandbox root | Dedicated `./workspaces` |
 | Cancel unknown agent | `A0404/404` | `00000` idempotent |
 
@@ -201,7 +200,7 @@ The desktop only relies on streaming with the `message` body and the `/api/harne
 
 ## 6. Known Limitations
 
-- DeepSeek and other real models are not end-to-end tested yet; FakeModel remains the default. The startup environment only selects the seed channel, which can be switched at runtime from the model page.
+- A single DeepSeek channel has passed real end-to-end verification (model discovery, desktop-contract streaming chat, and configuration persistence across restarts); other real upstream providers have not been individually verified. FakeModel remains the default. The startup environment only selects the seed channel, which can be switched at runtime from the model page.
 - Desktop approval/question UI and Managed (Java/Rust) launch ship with `dsh-desktop` 0.2.3 and passed GUI smoke testing; the multi-tenant UI remains a later version.
 - Plugin signing uses a shared-key HMAC-SHA256 (no new dependency in this version), not a public-key trust chain; a distribution trust system would require replacement.
 - Container isolation ships `process` only; `docker` and other runtimes are reserved interfaces.

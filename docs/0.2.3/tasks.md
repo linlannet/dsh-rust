@@ -82,7 +82,7 @@
 - [x] `GET /api/harness/plugins`（桌面形态）：状态映射 `installed→REGISTERED/active→ACTIVE/inactive→DISABLED/failed→FAILED`，宿主不可用 `[]`；验收：与桌面 `HarnessPlugin[]` 对齐（0.2.3 兼容性收口）
 - [x] 插件动作映射：`activate`/`enable`→`activate`、`disable`→`deactivate`、`uninstall`/`analyze-*`→`A0400`+中文提示；验收：状态变更生效
 - [x] `/api/harness/approvals/runtime/pending`、`/api/harness/questions/runtime/pending` → `[]`（P7/P8 实现真实逻辑）；验收：桌面轮询无错误
-- [x] T1：`/api/agent/workspaces` CRUD（白名单内）、`/api/harness/settings/models*` 只读 + 写操作 `A0400` 提示；验收：桌面设置页不白屏
+- [x] T1：`/api/agent/workspaces` CRUD（白名单内）、`/api/harness/settings/models*` 设置面（P5 交付只读，P18 已升级为运行时读写）；验收：桌面设置页不白屏
 - [x] T2 兜底覆盖：bots/digital-humans/devices/connectors/channels/collaboration → 空态 + `X-DSH-Degraded`；验收：逐路径集成测试
 
 ## P6 Sidecar 托管契约

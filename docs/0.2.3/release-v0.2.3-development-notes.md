@@ -64,7 +64,8 @@
 
 ## 三、已知限制
 
-- DeepSeek 真实模型未联调；桌面审批/提问 UI 已随 `dsh-desktop` 0.2.3 合入，ManagedRust sidecar 拉起已交付；多租户 UI 仍为后续版本。
+- DeepSeek 单渠道已完成真实端到端联调（模型发现、桌面契约流式对话、重启后配置保留）；其他真实上游未逐一联调，默认仍为 FakeModel。
+- 桌面审批/提问 UI 已随 `dsh-desktop` 0.2.3 合入，ManagedRust sidecar 拉起已交付；多租户 UI 仍为后续版本。
 - 插件签名使用共享密钥 HMAC-SHA256（本版不新增依赖），非公钥体系；如需分发信任链需另行替换。
 - 容器隔离仅交付 `process`（每实例独立子进程），`docker` 等运行时仅预留接口。
 - `GET /api/harness/plugins` 已统一为桌面数组形态，0.2.2 对象形态不再返回。
