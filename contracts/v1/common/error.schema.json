@@ -19,6 +19,7 @@
       "type": "string",
       "enum": [
         "invalid_request",
+        "unauthorized",
         "not_found",
         "conflict",
         "timeout",

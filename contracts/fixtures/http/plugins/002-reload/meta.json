@@ -1,0 +1,17 @@
+{
+  "scenario": "http/plugins/002-reload",
+  "contracts": {
+    "request": "v1/http/desktop/empty-request.schema.json",
+    "response": "v1/http/desktop/harness-plugin.response.schema.json"
+  },
+  "origin": "handwritten-sample",
+  "recorded": false,
+  "capturedAt": null,
+  "source": {
+    "repo": null,
+    "commit": null,
+    "endpoint": "POST /api/harness/plugins/{pluginId}/reload"
+  },
+  "normalized": ["pluginId", "displayName", "installedAt"],
+  "redacted": []
+}

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.model-discover.request",
+  "title": "DesktopModelDiscoverRequest",
+  "description": "POST /api/harness/settings/models/discover 请求体：代理上游模型列表接口，baseUrl 必填。",
+  "type": "object",
+  "required": ["baseUrl"],
+  "properties": {
+    "baseUrl": { "type": "string", "minLength": 1 },
+    "apiKeyRef": { "type": "string" },
+    "protocol": { "type": "string" }
+  },
+  "additionalProperties": false
+}

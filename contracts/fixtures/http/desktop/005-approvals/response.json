@@ -1,0 +1,16 @@
+{
+  "code": "00000",
+  "info": "ok",
+  "data": [
+    {
+      "approvalId": "apv-1730000000000-1",
+      "sessionId": "agent-1",
+      "toolName": "read_file",
+      "displayCommand": "cat /tmp/a.txt",
+      "arguments": {
+        "path": "/tmp/a.txt"
+      },
+      "createdAt": "2026-11-29T10:00:00Z"
+    }
+  ]
+}

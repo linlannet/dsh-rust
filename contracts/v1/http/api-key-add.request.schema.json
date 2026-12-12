@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.api-key-add.request",
+  "title": "ApiKeyAddRequest",
+  "description": "POST /api/harness/settings/api-keys 请求体；tenant 缺省为 default。",
+  "type": "object",
+  "required": ["key"],
+  "properties": {
+    "key": { "type": "string", "minLength": 1 },
+    "tenant": { "type": "string", "minLength": 1 }
+  },
+  "additionalProperties": false
+}

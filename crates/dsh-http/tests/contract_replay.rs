@@ -5,17 +5,21 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use dsh_case::{AgentService, RunRegistry, RunnerConfig, ToolRegistry};
-use dsh_domain::{BoxFuture, ModelPort, ModelRequest, ModelStep, Tool};
+use dsh_domain::{BoxFuture, EventLog, ModelPort, ModelRequest, ModelStep, Tool};
 use dsh_http::{AppState, build_router};
 use dsh_infra::{
     ClockTool, EchoTool, FakeModel, FakeScript, InMemorySessionEventLog, InMemorySessionRepository,
     ReadFileSandbox, ReadFileTool,
+};
+use dsh_types::{
+    JsonSchema, JsonValue, SessionId, TenantId, ToolCallRequest, ToolDescriptor, event_type,
 };
 use serde_json::Value;
 use tower::ServiceExt;
@@ -25,9 +29,14 @@ fn fixtures() -> PathBuf {
 }
 
 fn app_with(model: Arc<dyn ModelPort>) -> Router {
+    app_with_log(model, Arc::new(InMemorySessionEventLog::default()))
+}
+
+fn app_with_log(model: Arc<dyn ModelPort>, log: Arc<InMemorySessionEventLog>) -> Router {
     let registry = ToolRegistry::default();
     registry.register(Arc::new(EchoTool) as Arc<dyn Tool>);
     registry.register(Arc::new(ClockTool) as Arc<dyn Tool>);
+    registry.register(Arc::new(PluginNowTool) as Arc<dyn Tool>);
     let sandbox = Arc::new(
         ReadFileSandbox::new(std::env::current_dir().expect("cwd"), 4096).expect("sandbox"),
     );
@@ -36,11 +45,58 @@ fn app_with(model: Arc<dyn ModelPort>) -> Router {
         model,
         Arc::new(registry),
         Arc::new(InMemorySessionRepository::default()),
-        Arc::new(InMemorySessionEventLog::default()),
+        log,
         Arc::new(RunRegistry::default()),
         RunnerConfig::default(),
     );
     build_router(AppState::new(Arc::new(service)))
+}
+
+/// 测试用插件工具，走 `plugin__<pluginId>__<tool>` 命名。
+struct PluginNowTool;
+
+impl Tool for PluginNowTool {
+    fn descriptor(&self) -> ToolDescriptor {
+        ToolDescriptor::new("plugin__demo__now", "插件时间", JsonSchema::empty_object())
+    }
+
+    fn call(&self, _arguments: JsonValue) -> Result<JsonValue, dsh_types::Error> {
+        Ok(serde_json::json!({"now": "2026-11-29T00:00:00Z"}))
+    }
+}
+
+/// 首次返回插件工具调用，之后结束，用于产生 plugin_tool_call 事件。
+struct PluginModel {
+    step: AtomicUsize,
+}
+
+impl ModelPort for PluginModel {
+    fn step<'a>(
+        &'a self,
+        _request: ModelRequest,
+    ) -> BoxFuture<'a, Result<ModelStep, dsh_types::Error>> {
+        let index = self.step.fetch_add(1, Ordering::Relaxed);
+        Box::pin(async move {
+            if index == 0 {
+                Ok(ModelStep::ToolCalls {
+                    calls: vec![ToolCallRequest {
+                        tool_call_id: "call-plugin-1".to_owned(),
+                        name: "plugin__demo__now".to_owned(),
+                        arguments: serde_json::json!({}),
+                    }],
+                    text: None,
+                })
+            } else {
+                Ok(ModelStep::Text {
+                    delta: "done".to_owned(),
+                })
+            }
+        })
+    }
+
+    fn name(&self) -> &'static str {
+        "plugin"
+    }
 }
 
 fn normalize(mut value: Value) -> Value {
@@ -201,6 +257,51 @@ async fn replays_stream_tool_call_fixture() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(parse_sse(&body), fixture_events("sse/003-tool-call"));
+}
+
+fn fixture_plugin_payloads(dir: &str) -> Vec<Value> {
+    std::fs::read_to_string(fixtures().join(dir).join("events.ndjson"))
+        .expect("read events")
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str::<Value>(line).expect("event"))
+        .filter(|event| event["type"] == "plugin_tool_call")
+        .map(|event| normalize(event["payload"].clone()))
+        .collect()
+}
+
+#[tokio::test]
+async fn replays_plugin_event_fixture() {
+    let log = Arc::new(InMemorySessionEventLog::default());
+    let app = app_with_log(
+        Arc::new(PluginModel {
+            step: AtomicUsize::new(0),
+        }),
+        log.clone(),
+    );
+    let (status, body) = post_json(
+        app,
+        "/api/agent/message",
+        r#"{"agentId":"agent-1","content":[{"type":"text","text":"time"}]}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let response: Value = serde_json::from_str(&body).expect("json");
+    let session_id =
+        SessionId::parse(response["sessionId"].as_str().expect("sessionId")).expect("session id");
+    let tenant = TenantId::parse("default").expect("tenant");
+    let stored = log
+        .list_after(&session_id, 0, 100, &tenant)
+        .expect("list events");
+    let actual: Vec<Value> = stored
+        .iter()
+        .filter(|event| event.event_type == event_type::PLUGIN_TOOL_CALL)
+        .map(|event| normalize(event.payload.clone()))
+        .collect();
+    assert_eq!(
+        actual,
+        fixture_plugin_payloads("persistence/003-plugin-events")
+    );
 }
 
 #[tokio::test]

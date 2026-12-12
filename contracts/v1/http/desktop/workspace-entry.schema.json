@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.workspace-entry",
+  "title": "DesktopWorkspaceEntry",
+  "description": "GET/POST/PATCH/DELETE /api/agent/workspaces 列表项，字段对齐 dsh-desktop/src/types.ts 的 WorkspaceEntry。",
+  "type": "object",
+  "required": ["name", "path"],
+  "properties": {
+    "name": { "type": "string", "minLength": 1 },
+    "path": { "type": "string", "minLength": 1 },
+    "local": { "type": "boolean" },
+    "parentPath": { "type": "string" }
+  },
+  "additionalProperties": false
+}

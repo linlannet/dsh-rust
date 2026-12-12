@@ -91,6 +91,8 @@ pub type SessionId = Id;
 pub type RunId = Id;
 /// 工具调用标识。
 pub type ToolCallId = Id;
+/// 租户标识；多租户隔离的行级归属维度。
+pub type TenantId = Id;
 
 #[cfg(test)]
 mod tests {

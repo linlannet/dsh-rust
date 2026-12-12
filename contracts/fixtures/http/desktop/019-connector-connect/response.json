@@ -1,0 +1,13 @@
+{
+  "code": "00000",
+  "info": "ok",
+  "data": {
+    "connectorId": "linear",
+    "state": "AUTHORIZATION_REQUIRED",
+    "connected": false,
+    "authorizationUrl": "https://linear.app/oauth/authorize?client_id=abc&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A8090%2Fapi%2Fharness%2Fconnectors%2Faccounts%2Flinear%2Foauth%2Fcallback&state=state-token&scope=read",
+    "expiresAt": null,
+    "updatedAt": "2026-12-12T00:00:00Z",
+    "diagnostic": null
+  }
+}

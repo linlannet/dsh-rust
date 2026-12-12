@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.harness-plugin",
+  "title": "DesktopHarnessPlugin",
+  "description": "桌面插件页列表项，字段对齐 dsh-desktop/src/types.ts 的 HarnessPlugin；状态取 REGISTERED/ACTIVE/DISABLED/FAILED。",
+  "type": "object",
+  "required": ["pluginId"],
+  "properties": {
+    "pluginId": { "type": "string", "minLength": 1 },
+    "displayName": { "type": "string" },
+    "pluginVersion": { "type": "string" },
+    "runtimeType": { "type": "string" },
+    "installMode": { "type": "string" },
+    "sourcePath": { "type": "string" },
+    "entrypoint": { "type": "string" },
+    "status": {
+      "type": "string",
+      "enum": ["REGISTERED", "ACTIVE", "DISABLED", "FAILED", "UNINSTALLED"]
+    },
+    "installedAt": { "type": "string", "format": "date-time" }
+  },
+  "additionalProperties": false
+}

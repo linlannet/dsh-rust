@@ -69,6 +69,87 @@ async fn get_json(app: Router, uri: &str) -> (StatusCode, Value) {
 }
 
 #[tokio::test]
+async fn export_and_audit_sessions() {
+    let app = test_app(FakeScript::Echo);
+    let (status, json) = send_json(
+        app.clone(),
+        "/api/agent/message",
+        r#"{"agentId":"agent-audit","content":[{"type":"text","text":"hello"}]}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let session_id = json["sessionId"].as_str().expect("session id").to_owned();
+
+    // JSONL 导出：一行一个事件，附带下载头。
+    let request = Request::builder()
+        .uri(format!("/api/sessions/{session_id}/export"))
+        .body(Body::empty())
+        .expect("request");
+    let response = app.clone().oneshot(request).await.expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .contains("ndjson")
+    );
+    assert!(
+        response
+            .headers()
+            .get("content-disposition")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .contains(".jsonl")
+    );
+    let bytes = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    let text = String::from_utf8(bytes.to_vec()).expect("utf8");
+    assert!(!text.is_empty());
+    assert!(text.lines().all(|line| line.starts_with('{')), "{text}");
+    assert!(text.contains("run.started"), "{text}");
+
+    // 文本导出。
+    let request = Request::builder()
+        .uri(format!("/api/sessions/{session_id}/export?format=text"))
+        .body(Body::empty())
+        .expect("request");
+    let response = app.clone().oneshot(request).await.expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    let text = String::from_utf8(bytes.to_vec()).expect("utf8");
+    assert!(
+        text.lines().all(|line| line.split('\t').count() >= 3),
+        "{text}"
+    );
+
+    // 审计视图分页。
+    let (status, json) = get_json(app.clone(), "/api/audit/sessions?limit=10&offset=0").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert!(json["total"].as_u64().unwrap_or(0) >= 1, "{json}");
+    assert_eq!(json["limit"], 10);
+    assert_eq!(json["offset"], 0);
+    assert!(
+        json["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .any(|item| item["sessionId"] == session_id.as_str()),
+        "{json}"
+    );
+
+    // 越界分页返回空列表但保留 total。
+    let (status, json) = get_json(app, "/api/audit/sessions?limit=10&offset=1000").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["items"], serde_json::json!([]));
+    assert!(json["total"].as_u64().unwrap_or(0) >= 1);
+}
+
+#[tokio::test]
 async fn health_returns_version_and_contract() {
     let request = Request::builder()
         .uri("/health")
@@ -85,7 +166,7 @@ async fn health_returns_version_and_contract() {
     let json: Value = serde_json::from_slice(&bytes).expect("json");
     assert_eq!(json["status"], "ok");
     assert_eq!(json["version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(json["contractVersion"], "1.0.0-draft.1");
+    assert_eq!(json["contractVersion"], "1.0.0");
 }
 
 #[tokio::test]
@@ -332,12 +413,20 @@ async fn session_events_reports_storage_unavailable() {
     }
 
     impl EventLog for ReadFailingLog {
-        fn append(&self, event: SessionEvent) -> Result<SessionEvent, Error> {
-            self.inner.append(event)
+        fn append(
+            &self,
+            event: SessionEvent,
+            tenant: &dsh_types::TenantId,
+        ) -> Result<SessionEvent, Error> {
+            self.inner.append(event, tenant)
         }
 
-        fn append_many(&self, events: Vec<SessionEvent>) -> Result<Vec<SessionEvent>, Error> {
-            self.inner.append_many(events)
+        fn append_many(
+            &self,
+            events: Vec<SessionEvent>,
+            tenant: &dsh_types::TenantId,
+        ) -> Result<Vec<SessionEvent>, Error> {
+            self.inner.append_many(events, tenant)
         }
 
         fn list_after(
@@ -345,6 +434,7 @@ async fn session_events_reports_storage_unavailable() {
             _session_id: &SessionId,
             _after_seq: u64,
             _limit: usize,
+            _tenant: &dsh_types::TenantId,
         ) -> Result<Vec<SessionEvent>, Error> {
             Err(Error::new(
                 ErrorCode::StorageUnavailable,
@@ -352,8 +442,12 @@ async fn session_events_reports_storage_unavailable() {
             ))
         }
 
-        fn last_seq(&self, session_id: &SessionId) -> Result<u64, Error> {
-            self.inner.last_seq(session_id)
+        fn last_seq(
+            &self,
+            session_id: &SessionId,
+            tenant: &dsh_types::TenantId,
+        ) -> Result<u64, Error> {
+            self.inner.last_seq(session_id, tenant)
         }
     }
 

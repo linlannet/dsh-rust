@@ -1,0 +1,17 @@
+{
+  "scenario": "http/desktop/002-sessions",
+  "contracts": {
+    "request": "v1/http/desktop/empty-request.schema.json",
+    "response": "v1/http/desktop/sessions.response.schema.json"
+  },
+  "origin": "handwritten-sample",
+  "recorded": false,
+  "capturedAt": null,
+  "source": {
+    "repo": null,
+    "commit": null,
+    "endpoint": "GET /api/harness/console/sessions"
+  },
+  "normalized": ["agentId", "sessionId", "createdAt", "updatedAt"],
+  "redacted": ["apiKey", "authorization"]
+}

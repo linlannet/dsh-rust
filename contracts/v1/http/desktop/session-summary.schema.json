@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.session-summary",
+  "title": "DesktopSessionSummary",
+  "description": "GET /api/harness/console/sessions 列表项，字段对齐 dsh-desktop/src/types.ts 的 SessionSummary。",
+  "type": "object",
+  "properties": {
+    "agentId": { "$ref": "../../common/identifiers.schema.json#/$defs/id" },
+    "sessionId": { "$ref": "../../common/identifiers.schema.json#/$defs/id" },
+    "title": { "type": "string" },
+    "lastMessage": { "type": "string" },
+    "modelCode": { "type": "string" },
+    "updatedAt": { "type": "string", "format": "date-time" },
+    "createdAt": { "type": "string", "format": "date-time" },
+    "workspaceId": { "$ref": "../../common/identifiers.schema.json#/$defs/id" }
+  },
+  "additionalProperties": false
+}

@@ -33,9 +33,13 @@ pub mod event_type {
     pub const TASK_CREATED: &str = "task.created";
     /// 任务状态变化。
     pub const TASK_UPDATED: &str = "task.updated";
+    /// 插件生命周期（installed/activated/deactivated/failed/reloaded）。
+    pub const PLUGIN_LIFECYCLE: &str = "plugin_lifecycle";
+    /// 插件工具调用（start/result）。
+    pub const PLUGIN_TOOL_CALL: &str = "plugin_tool_call";
 
     /// 全部已登记类型，顺序与 `contracts/v1/persistence/event-catalog.md` 一致。
-    pub const ALL: [&str; 12] = [
+    pub const ALL: [&str; 14] = [
         SESSION_CREATED,
         SESSION_UPDATED,
         MESSAGE_APPENDED,
@@ -48,6 +52,8 @@ pub mod event_type {
         APPROVAL_DECIDED,
         TASK_CREATED,
         TASK_UPDATED,
+        PLUGIN_LIFECYCLE,
+        PLUGIN_TOOL_CALL,
     ];
 }
 
@@ -123,6 +129,8 @@ mod tests {
                 "approval.decided",
                 "task.created",
                 "task.updated",
+                "plugin_lifecycle",
+                "plugin_tool_call",
             ]
         );
     }

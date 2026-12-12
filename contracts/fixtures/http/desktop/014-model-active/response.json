@@ -1,0 +1,16 @@
+{
+  "code": "00000",
+  "info": "ok",
+  "data": {
+    "channelCode": "deepseek",
+    "displayName": "DeepSeek",
+    "providerCode": "deepseek",
+    "modelCode": "deepseek-chat",
+    "baseUrl": "https://api.deepseek.com",
+    "apiKeyRef": "sk-demo-0123456789abcdef",
+    "protocol": "openai",
+    "enabled": true,
+    "active": true,
+    "updatedAt": "2026-11-30T00:00:00Z"
+  }
+}

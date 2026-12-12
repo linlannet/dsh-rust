@@ -1,0 +1,20 @@
+{
+  "code": "00000",
+  "info": "ok",
+  "data": {
+    "rules": [
+      {
+        "tool": "read_*",
+        "action": "approve",
+        "arguments": [
+          {
+            "path": "path",
+            "prefix": "/tmp"
+          }
+        ],
+        "reason": "confirm"
+      }
+    ],
+    "default": "allow"
+  }
+}

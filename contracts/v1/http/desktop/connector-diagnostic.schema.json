@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.connector-diagnostic",
+  "title": "DesktopConnectorDiagnostic",
+  "description": "连接器账号的可安全展示诊断；message 不得包含令牌、授权码或第三方原始响应体。",
+  "type": "object",
+  "required": ["code", "message", "retryable"],
+  "properties": {
+    "code": { "type": "string", "minLength": 1 },
+    "message": { "type": "string" },
+    "retryable": { "type": "boolean" }
+  },
+  "additionalProperties": false
+}

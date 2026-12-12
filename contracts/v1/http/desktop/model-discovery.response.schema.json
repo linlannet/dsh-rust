@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.model-discovery.response",
+  "title": "DesktopModelDiscoveryEnvelope",
+  "description": "POST /api/harness/settings/models/discover 响应：统一信封包裹上游模型编码数组（去重升序）。",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    }
+  ]
+}

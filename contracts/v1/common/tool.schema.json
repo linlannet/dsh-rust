@@ -14,7 +14,12 @@
     },
     "description": { "type": "string" },
     "inputSchema": { "type": "object", "additionalProperties": true },
-    "outputSchema": { "type": "object", "additionalProperties": true }
+    "outputSchema": { "type": "object", "additionalProperties": true },
+    "environmentMode": {
+      "type": "string",
+      "enum": ["bound", "explicit", "independent"],
+      "description": "工具执行环境声明（可选，缺省 independent）；纯元数据，不改变调用行为。"
+    }
   },
   "additionalProperties": true
 }

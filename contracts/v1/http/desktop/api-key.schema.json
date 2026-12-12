@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.api-key",
+  "title": "DesktopApiKey",
+  "description": "API Key 脱敏视图；永不包含原始 key。id 为指纹，仅用于删除。",
+  "type": "object",
+  "required": ["id", "hint", "tenant", "source", "createdAt"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "hint": { "type": "string" },
+    "tenant": { "type": "string", "minLength": 1 },
+    "source": { "type": "string", "enum": ["env", "file", "managed"] },
+    "createdAt": { "type": "string", "format": "date-time" }
+  },
+  "additionalProperties": false
+}

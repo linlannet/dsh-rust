@@ -28,6 +28,7 @@ impl From<Error> for HttpError {
     fn from(error: Error) -> Self {
         let status = match error.code() {
             ErrorCode::InvalidRequest => StatusCode::BAD_REQUEST,
+            ErrorCode::Unauthorized => StatusCode::UNAUTHORIZED,
             ErrorCode::NotFound => StatusCode::NOT_FOUND,
             ErrorCode::Conflict => StatusCode::CONFLICT,
             ErrorCode::Timeout => StatusCode::GATEWAY_TIMEOUT,

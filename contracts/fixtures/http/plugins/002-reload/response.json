@@ -1,0 +1,13 @@
+{
+  "code": "00000",
+  "info": "ok",
+  "data": {
+    "pluginId": "sample-plugin",
+    "displayName": "示例插件",
+    "pluginVersion": "0.1.0",
+    "runtimeType": "process",
+    "installMode": "server-path",
+    "status": "ACTIVE",
+    "installedAt": "2026-11-29T00:00:00Z"
+  }
+}

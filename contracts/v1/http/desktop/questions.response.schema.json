@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.questions.response",
+  "title": "DesktopQuestionsEnvelope",
+  "description": "GET /api/harness/questions/runtime/pending 响应：统一信封包裹 RuntimeQuestion 数组（无待回答为 []）。",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": { "$ref": "question.schema.json" }
+        }
+      }
+    }
+  ]
+}

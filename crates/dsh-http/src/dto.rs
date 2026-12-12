@@ -3,8 +3,7 @@
 use dsh_case::{RunOutcome, ToolCallRecord};
 use dsh_domain::RunStatus;
 use dsh_types::{
-    AgentId, ContentBlock, Error, Id, JsonValue, PluginId, PluginStatus, RunId, SessionEvent,
-    SessionId,
+    AgentId, ContentBlock, Error, Id, JsonValue, PluginId, RunId, SessionEvent, SessionId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -190,16 +189,6 @@ pub struct PluginInstallRequest {
     /// 入口类/模块。
     #[serde(default)]
     pub entrypoint: Option<String>,
-}
-
-/// `GET /api/harness/plugins` 响应体。
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PluginsListResponse {
-    /// 插件状态列表（宿主不可用时为空）。
-    pub plugins: Vec<PluginStatus>,
-    /// 宿主进程是否可用。
-    pub host_available: bool,
 }
 
 impl AgentMessageResponse {

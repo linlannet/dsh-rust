@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.agent-stream.request",
+  "title": "DesktopAgentStreamRequest",
+  "description": "桌面端 POST /api/agent/stream 请求体（与原生 content 数组形态并存，按 body 键分流）。字段对齐 dsh-desktop/src/lib/agent-client.ts 的 streamAgentMessage。",
+  "type": "object",
+  "required": ["agentId", "message"],
+  "properties": {
+    "agentId": { "$ref": "../../common/identifiers.schema.json#/$defs/id" },
+    "message": { "type": "string", "minLength": 1 },
+    "channelCode": { "type": "string" },
+    "cwd": { "type": "string" },
+    "approvalMode": {
+      "type": "string",
+      "enum": ["REQUEST_APPROVAL", "AUTO_APPROVE", "FULL_OPEN"]
+    },
+    "reasoningEffort": { "type": "string", "enum": ["low", "medium", "high"] },
+    "images": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "sandboxRoots": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  },
+  "additionalProperties": false
+}

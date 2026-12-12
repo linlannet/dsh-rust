@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.connector-account.response",
+  "title": "DesktopConnectorAccountEnvelope",
+  "description": "单连接器账号操作响应（connect / oauth callback / disconnect / refresh 与 GET 单账号）：统一信封包裹 ConnectorAccountStatus。",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "properties": {
+        "data": { "$ref": "connector-account-status.schema.json" }
+      }
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.approval",
+  "title": "DesktopRuntimeApproval",
+  "description": "GET /api/harness/approvals/runtime/pending 列表项，字段对齐 dsh-desktop/src/types.ts 的 RuntimeApproval。",
+  "type": "object",
+  "properties": {
+    "approvalId": { "type": "string", "minLength": 1 },
+    "sessionId": { "$ref": "../../common/identifiers.schema.json#/$defs/id" },
+    "toolName": { "type": "string" },
+    "displayCommand": { "type": "string" },
+    "arguments": {},
+    "createdAt": { "type": "string", "format": "date-time" }
+  },
+  "required": ["approvalId"],
+  "additionalProperties": false
+}

@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.audit-sessions.response",
+  "title": "AuditSessionsResponse",
+  "description": "GET /api/audit/sessions 响应：只读分页审计视图（原生形态，不使用桌面信封）。",
+  "type": "object",
+  "required": ["items", "total", "limit", "offset"],
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "sessionId",
+          "agentId",
+          "title",
+          "messageCount",
+          "eventCount",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "sessionId": { "$ref": "../common/identifiers.schema.json#/$defs/id" },
+          "agentId": { "$ref": "../common/identifiers.schema.json#/$defs/id" },
+          "title": { "type": "string" },
+          "messageCount": { "type": "integer", "minimum": 0 },
+          "eventCount": { "type": "integer", "minimum": 0 },
+          "activeRunId": { "type": ["string", "null"] },
+          "tenant": { "type": ["string", "null"] },
+          "createdAt": { "type": "string" },
+          "updatedAt": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "total": { "type": "integer", "minimum": 0 },
+    "limit": { "type": "integer", "minimum": 1 },
+    "offset": { "type": "integer", "minimum": 0 }
+  },
+  "additionalProperties": false
+}

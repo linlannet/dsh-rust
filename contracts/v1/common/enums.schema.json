@@ -24,6 +24,10 @@
     "sseEventName": {
       "type": "string",
       "enum": ["chunk", "tool_call", "done", "error"]
+    },
+    "environmentMode": {
+      "type": "string",
+      "enum": ["bound", "explicit", "independent"]
     }
   }
 }

@@ -1,0 +1,17 @@
+{
+  "scenario": "http/desktop/014-model-active",
+  "contracts": {
+    "request": "v1/http/desktop/model-active.request.schema.json",
+    "response": "v1/http/desktop/model-setting.response.schema.json"
+  },
+  "origin": "handwritten-sample",
+  "recorded": false,
+  "capturedAt": null,
+  "source": {
+    "repo": null,
+    "commit": null,
+    "endpoint": "POST /api/harness/settings/models/active"
+  },
+  "normalized": ["updatedAt"],
+  "redacted": ["apiKeyRef", "apiKey", "authorization"]
+}

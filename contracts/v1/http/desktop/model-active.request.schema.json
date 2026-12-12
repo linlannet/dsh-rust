@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.model-active.request",
+  "title": "DesktopModelActiveRequest",
+  "description": "POST /api/harness/settings/models/active 请求体：把指定渠道切换为当前生效模型。",
+  "type": "object",
+  "required": ["channelCode"],
+  "properties": {
+    "channelCode": { "type": "string", "minLength": 1 }
+  },
+  "additionalProperties": false
+}

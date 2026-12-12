@@ -31,6 +31,8 @@
 | `approval.decided` | 审批结论 | `approvalId`、`decision` |
 | `task.created` | 创建任务 | `taskId`、`type` |
 | `task.updated` | 任务状态变化 | `taskId`、`status` |
+| `plugin_lifecycle` | 插件安装/启用/停用/重载/失败 | `pluginId`、`action`、`version` |
+| `plugin_tool_call` | 插件工具调用 start/result | `pluginId`、`toolName`、`toolCallId`、`phase`、`success` |
 
 ## 规则
 

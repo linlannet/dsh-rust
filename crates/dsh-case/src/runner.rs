@@ -6,18 +6,24 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use dsh_domain::{
-    ChatMessage, EventLog, FinishReason, ModelPort, ModelRequest, ModelStep, PromptSource, Role,
-    RunEvent, RunStatus, Session, SessionRepository, Tool, ToolCallStatus, ToolHook, ToolRegistry,
-    Usage,
+    ChatMessage, EventLog, FinishReason, ModelPort, ModelRequest, ModelStep, PluginEventPhase,
+    PromptSource, Role, RunEvent, RunStatus, Session, SessionRepository, Tool, ToolCallStatus,
+    ToolHook, ToolRegistry, Usage,
 };
 use dsh_types::{
-    AgentId, ContentBlock, Error, ErrorCode, JsonValue, RunId, SessionEvent, SessionId, event_type,
-    now_rfc3339,
+    ASK_USER_QUESTION_TOOL, AgentId, ApprovalDecision, ApprovalStatus, ApprovalTicket,
+    ContentBlock, Error, ErrorCode, JsonValue, PolicyDecision, QuestionDecision, QuestionItem,
+    QuestionOption, QuestionStatus, QuestionTicket, RunId, SessionEvent, SessionId, TenantId,
+    TimeoutAction, event_type, now_rfc3339,
 };
 
 use crate::blocking::block_on_store;
 use crate::event_sink::EventSink;
-use crate::run_registry::{RunRegistration, RunRegistry};
+use crate::policy::ToolPolicyRuntime;
+use crate::run_registry::{RunRegistration, RunRegistry, new_approval_id, new_question_id};
+
+/// 未配置策略时的提问等待超时（秒）。
+const DEFAULT_QUESTION_TIMEOUT_S: u64 = 300;
 
 /// 运行配置。
 #[derive(Debug, Clone)]
@@ -49,6 +55,8 @@ pub struct RunRequest {
     pub session_id: Option<SessionId>,
     /// 用户输入内容块。
     pub content: Vec<ContentBlock>,
+    /// 发起请求的租户；`None` 表示未启用多租户，不做归属过滤。
+    pub tenant: Option<TenantId>,
 }
 
 impl RunRequest {
@@ -58,6 +66,7 @@ impl RunRequest {
             agent_id,
             session_id: None,
             content: vec![ContentBlock::text(text)],
+            tenant: None,
         }
     }
 
@@ -71,7 +80,14 @@ impl RunRequest {
             agent_id,
             session_id,
             content,
+            tenant: None,
         }
+    }
+
+    /// 设置归属租户（链式）。
+    pub fn with_tenant(mut self, tenant: Option<TenantId>) -> Self {
+        self.tenant = tenant;
+        self
     }
 
     /// 校验请求是否可以进入运行。
@@ -146,6 +162,8 @@ pub struct AgentService {
     prompts: Option<Arc<dyn PromptSource>>,
     /// 工具执行前后裁决钩子；为 `None` 时不调用。
     hooks: Option<Arc<dyn ToolHook>>,
+    /// 工具策略；为 `None` 时不做策略判定。
+    policy: Option<Arc<ToolPolicyRuntime>>,
 }
 
 impl AgentService {
@@ -167,6 +185,7 @@ impl AgentService {
             config,
             prompts: None,
             hooks: None,
+            policy: None,
         }
     }
 
@@ -180,6 +199,12 @@ impl AgentService {
     /// 注入工具执行钩子；不调用则无 Hook。
     pub fn with_tool_hook(mut self, hooks: Arc<dyn ToolHook>) -> Self {
         self.hooks = Some(hooks);
+        self
+    }
+
+    /// 注入工具策略；不调用则不做策略判定。
+    pub fn with_tool_policy(mut self, policy: Arc<ToolPolicyRuntime>) -> Self {
+        self.policy = Some(policy);
         self
     }
 
@@ -225,18 +250,55 @@ impl AgentService {
         registration.set_status(RunStatus::Running);
         let mut signal = registration.signal();
 
+        // 未启用鉴权时（tenant=None）归默认租户，保证存储查询条件始终具体。
+        let tenant = Some(request.tenant.clone().unwrap_or_else(default_tenant));
         let mut events = EventBuffer::new(session_id.clone());
 
-        let (mut session, is_new) = match self.load_session(&session_id).await? {
-            Some(session) => (session, false),
-            None => (Session::new(session_id.clone()), true),
+        let (mut session, is_new) = match self
+            .load_session(&session_id, tenant.as_ref().expect("tenant set"))
+            .await?
+        {
+            Some(session) if session_owned_by(&session, tenant.as_ref()) => (session, false),
+            Some(_) => {
+                // 会话存在但不归属当前租户：按不存在处理，避免泄漏存在性。
+                return Err(Error::new(
+                    ErrorCode::NotFound,
+                    format!("session not found: {session_id}"),
+                ));
+            }
+            None => (
+                Session::new(session_id.clone()).with_tenant(tenant.clone()),
+                true,
+            ),
         };
+        // 指定 sessionId 但归属其它租户：load 已按租户过滤，这里再查全局归属，
+        // 避免把跨租户会话当成新会话覆盖写入。
+        if is_new && request.session_id.is_some() {
+            let sessions = Arc::clone(&self.sessions);
+            let lookup = session_id.clone();
+            if block_on_store(move || sessions.owner(&lookup))
+                .await?
+                .is_some()
+            {
+                return Err(Error::new(
+                    ErrorCode::NotFound,
+                    format!("session not found: {session_id}"),
+                ));
+            }
+        }
         if is_new {
             events.push(
                 event_type::SESSION_CREATED,
                 serde_json::json!({"agentId": request.agent_id.as_str()}),
             );
         }
+        // 桌面 SSE profile 依赖该事件发出 `meta` 并登记 agentId → runId；
+        // 原生 profile 跳过它，事件序列保持不变。
+        sink.emit(RunEvent::Started {
+            agent_id: request.agent_id.clone(),
+            session_id: session_id.clone(),
+            run_id: run_id.clone(),
+        });
         session.active_run = Some(run_id.clone());
 
         let message_id = next_message_id();
@@ -256,7 +318,13 @@ impl AgentService {
         );
 
         // 事务 1：会话创建、用户消息与运行开始
-        self.flush_events(events.take(), sink, &trace_id).await;
+        self.flush_events(
+            events.take(),
+            tenant.as_ref().expect("tenant set"),
+            sink,
+            &trace_id,
+        )
+        .await;
 
         let mut text = String::new();
         let mut records: Vec<ToolCallRecord> = Vec::new();
@@ -442,22 +510,116 @@ impl AgentService {
                             }),
                         );
 
-                        let execution = match self.tools.get(&call.name) {
-                            Some(tool) => {
-                                execute_tool(
-                                    tool,
-                                    self.hooks.clone(),
-                                    &call.name,
-                                    call.arguments.clone(),
-                                    self.config.tool_timeout,
-                                )
-                                .await
+                        // P15：插件工具调用进入事件流与 SSE（原生 profile 跳过）。
+                        let plugin_id = plugin_id_from_tool(&call.name);
+                        if let Some(plugin_id) = &plugin_id {
+                            sink.emit(RunEvent::PluginToolCall {
+                                plugin_id: plugin_id.clone(),
+                                tool_name: call.name.clone(),
+                                tool_call_id: call.tool_call_id.clone(),
+                                phase: PluginEventPhase::Start,
+                                success: None,
+                            });
+                            events.push(
+                                event_type::PLUGIN_TOOL_CALL,
+                                serde_json::json!({
+                                    "phase": "start",
+                                    "pluginId": plugin_id,
+                                    "toolName": call.name,
+                                    "toolCallId": call.tool_call_id,
+                                }),
+                            );
+                        }
+
+                        let execution = if call.name == ASK_USER_QUESTION_TOOL {
+                            let timeout = self
+                                .policy
+                                .as_ref()
+                                .map(|policy| policy.approval_timeout())
+                                .unwrap_or_else(|| Duration::from_secs(DEFAULT_QUESTION_TIMEOUT_S));
+                            ask_user_question(
+                                self.runs.as_ref(),
+                                &run_id,
+                                &session_id,
+                                tenant.as_ref(),
+                                sink,
+                                &mut signal,
+                                timeout,
+                                call.arguments.clone(),
+                            )
+                            .await
+                        } else {
+                            match self.tools.get(&call.name) {
+                                Some(tool) => {
+                                    let mut gate =
+                                        self.policy.as_ref().map(|policy| ApprovalGate {
+                                            policy: policy.as_ref(),
+                                            runs: self.runs.as_ref(),
+                                            run_id: &run_id,
+                                            session_id: &session_id,
+                                            tenant: tenant.as_ref(),
+                                            sink,
+                                            signal: &mut signal,
+                                        });
+                                    execute_tool(
+                                        tool,
+                                        self.hooks.clone(),
+                                        &call.name,
+                                        call.arguments.clone(),
+                                        self.config.tool_timeout,
+                                        gate.as_mut(),
+                                    )
+                                    .await
+                                }
+                                None => ToolOutcome::Done(Err(Error::new(
+                                    ErrorCode::InvalidRequest,
+                                    format!("unknown tool: {}", call.name),
+                                ))),
                             }
-                            None => Err(Error::new(
-                                ErrorCode::InvalidRequest,
-                                format!("unknown tool: {}", call.name),
-                            )),
                         };
+
+                        let execution = match execution {
+                            ToolOutcome::Cancelled => {
+                                return Ok(self
+                                    .finish_run(
+                                        &registration,
+                                        sink,
+                                        &trace_id,
+                                        &mut events,
+                                        &mut session,
+                                        &messages,
+                                        run_id,
+                                        session_id,
+                                        text,
+                                        records,
+                                        FinishReason::Cancelled,
+                                        None,
+                                    )
+                                    .await);
+                            }
+                            ToolOutcome::Done(result) => result,
+                        };
+
+                        if let Some(plugin_id) = &plugin_id {
+                            let success = execution.is_ok();
+                            sink.emit(RunEvent::PluginToolCall {
+                                plugin_id: plugin_id.clone(),
+                                tool_name: call.name.clone(),
+                                tool_call_id: call.tool_call_id.clone(),
+                                phase: PluginEventPhase::Result,
+                                success: Some(success),
+                            });
+                            events.push(
+                                event_type::PLUGIN_TOOL_CALL,
+                                serde_json::json!({
+                                    "phase": "result",
+                                    "pluginId": plugin_id,
+                                    "toolName": call.name,
+                                    "toolCallId": call.tool_call_id,
+                                    "success": success,
+                                }),
+                            );
+                        }
 
                         match execution {
                             Ok(result) => {
@@ -553,21 +715,54 @@ impl AgentService {
             .await)
     }
 
+    /// 列出归属租户的会话（`tenant` 为 `None` 时不过滤），按更新时间倒序。
+    pub async fn list_sessions(
+        &self,
+        tenant: Option<&TenantId>,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<Session>, Error> {
+        let sessions = Arc::clone(&self.sessions);
+        let tenant_owned = tenant.cloned().unwrap_or_else(default_tenant);
+        // 端口只有 limit：多取 offset 条后在内存中跳过，避免为分页扩展存储 trait。
+        let fetch = limit.saturating_add(offset);
+        let mut all = block_on_store(move || sessions.list(&tenant_owned, fetch)).await?;
+        all.drain(..offset.min(all.len()));
+        Ok(all)
+    }
+
+    /// 读取单个会话元数据；不存在或不归属租户时返回 `Ok(None)`。
+    pub async fn get_session(
+        &self,
+        id: &SessionId,
+        tenant: Option<&TenantId>,
+    ) -> Result<Option<Session>, Error> {
+        let sessions = Arc::clone(&self.sessions);
+        let lookup = id.clone();
+        let tenant_owned = tenant.cloned().unwrap_or_else(default_tenant);
+        block_on_store(move || sessions.load(&lookup, &tenant_owned)).await
+    }
+
     /// 读取会话事件分页。
     ///
-    /// 会话不存在时返回 `not_found`，避免客户端把「无事件」与「无会话」混淆。
+    /// 会话不存在或不归属租户时返回 `not_found`，避免泄漏存在性。
     pub async fn session_events(
         &self,
         session_id: &SessionId,
         after_seq: u64,
         limit: usize,
+        tenant: Option<&TenantId>,
     ) -> Result<Vec<SessionEvent>, Error> {
         let sessions = Arc::clone(&self.sessions);
         let lookup = session_id.clone();
-        if block_on_store(move || sessions.load(&lookup))
-            .await?
-            .is_none()
-        {
+        let tenant_owned = tenant.cloned().unwrap_or_else(default_tenant);
+        let owned = block_on_store({
+            let tenant_owned = tenant_owned.clone();
+            move || sessions.load(&lookup, &tenant_owned)
+        })
+        .await?
+        .is_some();
+        if !owned {
             return Err(Error::new(
                 ErrorCode::NotFound,
                 format!("session not found: {session_id}"),
@@ -576,14 +771,100 @@ impl AgentService {
 
         let log = Arc::clone(&self.events);
         let target = session_id.clone();
-        block_on_store(move || log.list_after(&target, after_seq, limit)).await
+        block_on_store(move || log.list_after(&target, after_seq, limit, &tenant_owned)).await
+    }
+
+    /// 记录插件生命周期事件到会话事件流（保留会话 `plugin-lifecycle`）。
+    ///
+    /// 该事件流不属于任何业务会话，用于审计与导出；不创建会话行，避免污染会话列表。
+    pub async fn record_plugin_event(
+        &self,
+        action: &str,
+        plugin_id: &str,
+        tenant: Option<&TenantId>,
+    ) -> Result<(), Error> {
+        let session_id = SessionId::parse("plugin-lifecycle").map_err(|error| {
+            Error::new(
+                ErrorCode::Internal,
+                format!("plugin lifecycle session id: {error}"),
+            )
+        })?;
+        let tenant = tenant.cloned().unwrap_or_else(default_tenant);
+        let mut event =
+            SessionEvent::pending(session_id, event_type::PLUGIN_LIFECYCLE, now_rfc3339());
+        event.payload = serde_json::json!({
+            "action": action,
+            "pluginId": plugin_id,
+        });
+        let log = Arc::clone(&self.events);
+        block_on_store(move || log.append(event, &tenant)).await?;
+        Ok(())
+    }
+
+    /// 审计视图：按更新时间范围分页读取会话（只读）。
+    pub async fn audit_sessions(
+        &self,
+        tenant: Option<&TenantId>,
+        from: Option<&str>,
+        to: Option<&str>,
+        limit: usize,
+        offset: usize,
+    ) -> Result<(Vec<(Session, u64)>, usize), Error> {
+        let sessions = Arc::clone(&self.sessions);
+        let tenant_owned = tenant.cloned().unwrap_or_else(default_tenant);
+        let from_owned = from.map(str::to_owned);
+        let to_owned = to.map(str::to_owned);
+        let (rows, total) = {
+            let sessions_for_count = Arc::clone(&sessions);
+            let tenant_for_count = tenant_owned.clone();
+            let from_for_count = from_owned.clone();
+            let to_for_count = to_owned.clone();
+            let rows = block_on_store({
+                let tenant_owned = tenant_owned.clone();
+                move || {
+                    sessions.list_page(
+                        &tenant_owned,
+                        from_owned.as_deref(),
+                        to_owned.as_deref(),
+                        limit,
+                        offset,
+                    )
+                }
+            })
+            .await?;
+            let total = block_on_store(move || {
+                sessions_for_count.count(
+                    &tenant_for_count,
+                    from_for_count.as_deref(),
+                    to_for_count.as_deref(),
+                )
+            })
+            .await?;
+            (rows, total)
+        };
+        // 事件数用于审计摘要；按租户读取，跨租户不可见。
+        let mut items = Vec::with_capacity(rows.len());
+        for session in rows {
+            let log = Arc::clone(&self.events);
+            let session_id = session.id.clone();
+            let tenant_for_events = tenant_owned.clone();
+            let event_count =
+                block_on_store(move || log.last_seq(&session_id, &tenant_for_events)).await?;
+            items.push((session, event_count));
+        }
+        Ok((items, total))
     }
 
     /// 读取会话；不存在的会话返回 `None`。
-    async fn load_session(&self, session_id: &SessionId) -> Result<Option<Session>, Error> {
+    async fn load_session(
+        &self,
+        session_id: &SessionId,
+        tenant: &TenantId,
+    ) -> Result<Option<Session>, Error> {
         let sessions = Arc::clone(&self.sessions);
         let session_id = session_id.clone();
-        block_on_store(move || sessions.load(&session_id)).await
+        let tenant = tenant.clone();
+        block_on_store(move || sessions.load(&session_id, &tenant)).await
     }
 
     /// 保存会话投影；失败只记日志，不影响运行结论。
@@ -606,6 +887,7 @@ impl AgentService {
     async fn flush_events(
         &self,
         events: Vec<SessionEvent>,
+        tenant: &TenantId,
         sink: &dyn EventSink,
         trace_id: &Option<String>,
     ) {
@@ -613,7 +895,8 @@ impl AgentService {
             return;
         }
         let log = Arc::clone(&self.events);
-        if let Err(error) = block_on_store(move || log.append_many(events)).await {
+        let tenant = tenant.clone();
+        if let Err(error) = block_on_store(move || log.append_many(events, &tenant)).await {
             tracing::warn!(
                 code = error.code().as_str(),
                 reason = error.message(),
@@ -693,8 +976,10 @@ impl AgentService {
         }
 
         self.persist(session, messages).await;
+        let tenant = session.tenant.clone().unwrap_or_else(default_tenant);
         // 事务 2：工具调用、助手消息与终态
-        self.flush_events(events.take(), sink, trace_id).await;
+        self.flush_events(events.take(), &tenant, sink, trace_id)
+            .await;
 
         outcome(
             run_id,
@@ -709,7 +994,36 @@ impl AgentService {
     }
 
     /// 取消指定运行。
-    pub fn cancel(&self, run_id: Option<&RunId>, agent_id: &AgentId) -> Result<RunStatus, Error> {
+    ///
+    /// 多租户启用时，先校验目标运行所属会话是否归属当前租户；不归属按 `not_found` 处理。
+    pub async fn cancel(
+        &self,
+        run_id: Option<&RunId>,
+        agent_id: &AgentId,
+        tenant: Option<&TenantId>,
+    ) -> Result<RunStatus, Error> {
+        if let Some(tenant) = tenant {
+            let target = run_id
+                .cloned()
+                .or_else(|| self.runs.last_run_for_agent(agent_id));
+            if let Some(target_run) = target {
+                if let Some(session_id) = self.runs.session_of_run(&target_run) {
+                    let sessions = Arc::clone(&self.sessions);
+                    let lookup = session_id.clone();
+                    // 在途会话尚未落库时 `owner` 为 None，交由 run 注册表判定；
+                    // 已落库会话按全局归属校验，跨租户一律 not_found。
+                    let owner = block_on_store(move || sessions.owner(&lookup)).await?;
+                    if let Some(owner) = owner {
+                        if owner != *tenant {
+                            return Err(Error::new(
+                                ErrorCode::NotFound,
+                                format!("run not found: {target_run}"),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
         match run_id {
             Some(run_id) => self.runs.cancel_run(run_id),
             None => self.runs.cancel_agent(agent_id),
@@ -717,15 +1031,312 @@ impl AgentService {
     }
 }
 
-/// 执行工具：先经 PRE Hook 裁决（`block`/`deny` 则短路为 `conflict`，不执行工具），
-/// 执行体优先走 `call_async`，无异步入口时回退 `spawn_blocking`；执行后通知 POST Hook。
+/// 判断会话是否归属指定租户；`tenant` 为 `None` 时恒真（未启用多租户）。
+fn session_owned_by(session: &Session, tenant: Option<&TenantId>) -> bool {
+    match tenant {
+        None => true,
+        Some(target) => session.tenant.as_ref() == Some(target),
+    }
+}
+
+/// 工具执行结果：区分「执行完成」与「运行被取消」。
+enum ToolOutcome {
+    /// 执行完成（成功或失败）。
+    Done(Result<JsonValue, Error>),
+    /// 等待审批期间收到取消信号。
+    Cancelled,
+}
+
+/// 策略判定结果。
+enum GateResult {
+    /// 放行，携带（可能被审批修改过的）参数。
+    Allow(JsonValue),
+    /// 阻断。
+    Blocked(Error),
+    /// 运行被取消。
+    Cancelled,
+}
+
+/// 单次工具调用的审批上下文。
+struct ApprovalGate<'a> {
+    policy: &'a ToolPolicyRuntime,
+    runs: &'a RunRegistry,
+    run_id: &'a RunId,
+    session_id: &'a SessionId,
+    tenant: Option<&'a TenantId>,
+    sink: &'a dyn EventSink,
+    signal: &'a mut tokio::sync::watch::Receiver<bool>,
+}
+
+impl ApprovalGate<'_> {
+    /// 按策略判定；命中 `approve` 时挂起并等待人工决策。
+    async fn check(&mut self, tool_name: &str, arguments: JsonValue) -> GateResult {
+        match self.policy.evaluate(tool_name, &arguments) {
+            PolicyDecision::Allow => GateResult::Allow(arguments),
+            PolicyDecision::Deny { reason } => {
+                GateResult::Blocked(policy_error(tool_name, &reason))
+            }
+            PolicyDecision::Approve { reason } => {
+                let policy_summary = if reason.is_empty() {
+                    "approve".to_owned()
+                } else {
+                    reason
+                };
+                let approval_id = new_approval_id();
+                let ticket = ApprovalTicket {
+                    id: approval_id.clone(),
+                    run_id: self.run_id.clone(),
+                    session_id: Some(self.session_id.clone()),
+                    tenant_id: self.tenant.cloned().unwrap_or_else(default_tenant),
+                    tool_name: tool_name.to_owned(),
+                    arguments: arguments.clone(),
+                    policy: policy_summary.clone(),
+                    created_at: now_rfc3339(),
+                    status: ApprovalStatus::Pending,
+                    resolved_at: None,
+                };
+                let receiver = self.runs.suspend(self.run_id, ticket);
+                self.sink.emit(RunEvent::ApprovalRequired {
+                    approval_id: approval_id.clone(),
+                    run_id: self.run_id.clone(),
+                    tool_name: tool_name.to_owned(),
+                    arguments: arguments.clone(),
+                    policy: policy_summary,
+                });
+
+                let runs = self.runs;
+                let signal = &mut *self.signal;
+                let on_timeout = self.policy.on_timeout();
+                let timeout = self.policy.approval_timeout();
+                tokio::select! {
+                    changed = signal.changed() => {
+                        let _ = changed;
+                        let _ = runs.resolve_approval(
+                            &approval_id,
+                            ApprovalDecision::Reject {
+                                reason: "run cancelled".to_owned(),
+                            },
+                        );
+                        GateResult::Cancelled
+                    }
+                    received = tokio::time::timeout(timeout, receiver) => {
+                        match received {
+                            Ok(Ok(ApprovalDecision::Approve { arguments: modified })) => {
+                                GateResult::Allow(modified.unwrap_or(arguments))
+                            }
+                            Ok(Ok(ApprovalDecision::Reject { reason })) => {
+                                GateResult::Blocked(approval_error(tool_name, &reason))
+                            }
+                            Ok(Err(_)) => {
+                                GateResult::Blocked(approval_error(tool_name, "approval channel closed"))
+                            }
+                            Err(_) => {
+                                let _ = runs.resolve_approval(
+                                    &approval_id,
+                                    ApprovalDecision::Reject {
+                                        reason: "approval timed out".to_owned(),
+                                    },
+                                );
+                                match on_timeout {
+                                    TimeoutAction::Allow => GateResult::Allow(arguments),
+                                    TimeoutAction::Deny => GateResult::Blocked(Error::new(
+                                        ErrorCode::Conflict,
+                                        format!("tool call approval timed out: {tool_name}"),
+                                    )),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 解析模型传入的 `ask_user_question` 参数为问题项列表。
+///
+/// 兼容两种形态：`{"questions":[{...}]}`（桌面多问题卡）与 `{"question":"..."}`；
+/// 问题项缺 `id` 时按顺序生成 `q1..`，列表为空时补一条兜底问题。
+fn parse_questions(arguments: &JsonValue) -> Vec<QuestionItem> {
+    let raw = arguments
+        .get("questions")
+        .and_then(|value| value.as_array())
+        .cloned()
+        .or_else(|| arguments.get("question").map(|_| vec![arguments.clone()]))
+        .unwrap_or_default();
+
+    let mut items = Vec::with_capacity(raw.len());
+    for (index, value) in raw.iter().enumerate() {
+        let question = value
+            .get("question")
+            .and_then(|value| value.as_str())
+            .unwrap_or("请补充信息");
+        let id = value
+            .get("id")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("q{}", index + 1));
+        let header = value
+            .get("header")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned);
+        let multi_select = value
+            .get("multiSelect")
+            .or_else(|| value.get("multi_select"))
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
+        let options = value
+            .get("options")
+            .and_then(|value| value.as_array())
+            .map(|options| {
+                options
+                    .iter()
+                    .filter_map(|option| {
+                        let label = option.get("label").and_then(|value| value.as_str())?;
+                        Some(QuestionOption {
+                            label: label.to_owned(),
+                            description: option
+                                .get("description")
+                                .and_then(|value| value.as_str())
+                                .map(str::to_owned),
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .filter(|options| !options.is_empty());
+        items.push(QuestionItem {
+            id,
+            question: question.to_owned(),
+            header,
+            options,
+            multi_select,
+        });
+    }
+
+    if items.is_empty() {
+        items.push(QuestionItem {
+            id: "q1".to_owned(),
+            question: "请补充信息".to_owned(),
+            header: None,
+            options: None,
+            multi_select: false,
+        });
+    }
+    items
+}
+
+/// 发起人工提问并挂起当前运行，等待回答/跳过/取消/超时。
+///
+/// 回答与跳过都作为工具成功结果返回，让模型继续后续步骤；只有取消才终止运行。
+#[allow(clippy::too_many_arguments)]
+async fn ask_user_question(
+    runs: &RunRegistry,
+    run_id: &RunId,
+    session_id: &SessionId,
+    tenant: Option<&TenantId>,
+    sink: &dyn EventSink,
+    signal: &mut tokio::sync::watch::Receiver<bool>,
+    timeout: Duration,
+    arguments: JsonValue,
+) -> ToolOutcome {
+    let question_id = new_question_id();
+    let questions = parse_questions(&arguments);
+    let ticket = QuestionTicket {
+        id: question_id.clone(),
+        run_id: run_id.clone(),
+        session_id: Some(session_id.clone()),
+        tenant_id: tenant.cloned().unwrap_or_else(default_tenant),
+        questions: questions.clone(),
+        created_at: now_rfc3339(),
+        status: QuestionStatus::Pending,
+        resolved_at: None,
+    };
+    let receiver = runs.suspend_question(run_id, ticket);
+    sink.emit(RunEvent::QuestionAsked {
+        question_id: question_id.clone(),
+        run_id: run_id.clone(),
+        questions,
+    });
+
+    tokio::select! {
+        changed = signal.changed() => {
+            let _ = changed;
+            let _ = runs.resolve_question(
+                &question_id,
+                QuestionDecision::Skip {
+                    reason: "run cancelled".to_owned(),
+                },
+            );
+            ToolOutcome::Cancelled
+        }
+        received = tokio::time::timeout(timeout, receiver) => {
+            match received {
+                Ok(Ok(QuestionDecision::Answer(answers))) => ToolOutcome::Done(Ok(
+                    serde_json::json!({"submitted": true, "answers": answers}),
+                )),
+                Ok(Ok(QuestionDecision::Skip { reason })) => ToolOutcome::Done(Ok(
+                    serde_json::json!({"submitted": false, "skipped": true, "reason": reason}),
+                )),
+                Ok(Err(_)) => ToolOutcome::Done(Ok(serde_json::json!({
+                    "submitted": false,
+                    "skipped": true,
+                    "reason": "question channel closed",
+                }))),
+                Err(_) => {
+                    let _ = runs.resolve_question(
+                        &question_id,
+                        QuestionDecision::Skip {
+                            reason: "question timed out".to_owned(),
+                        },
+                    );
+                    ToolOutcome::Done(Ok(serde_json::json!({
+                        "submitted": false,
+                        "skipped": true,
+                        "reason": "question timed out",
+                    })))
+                }
+            }
+        }
+    }
+}
+
+/// 策略阻断错误。
+fn policy_error(tool_name: &str, reason: &str) -> Error {
+    let message = if reason.is_empty() {
+        format!("tool call denied by policy: {tool_name}")
+    } else {
+        reason.to_owned()
+    };
+    Error::new(ErrorCode::Conflict, message)
+}
+
+/// 审批拒绝错误。
+fn approval_error(tool_name: &str, reason: &str) -> Error {
+    let message = if reason.is_empty() {
+        format!("tool call rejected by approval: {tool_name}")
+    } else {
+        reason.to_owned()
+    };
+    Error::new(ErrorCode::Conflict, message)
+}
+
+/// 未启用多租户时的默认租户。
+fn default_tenant() -> TenantId {
+    TenantId::parse("default").expect("default tenant id is valid")
+}
+
+/// 执行工具：PRE Hook → 策略审批 → 执行体 → POST Hook。
+///
+/// PRE Hook 的 `block`/`deny` 直接短路为 `conflict`，不执行工具也不调 POST Hook；
+/// 策略命中 `approve` 时挂起等待人工决策。
 async fn execute_tool(
     tool: Arc<dyn Tool>,
     hooks: Option<Arc<dyn ToolHook>>,
     tool_name: &str,
     arguments: JsonValue,
     timeout: Duration,
-) -> Result<JsonValue, Error> {
+    gate: Option<&mut ApprovalGate<'_>>,
+) -> ToolOutcome {
     if let Some(hook) = &hooks {
         let outcome = run_hook_before(Arc::clone(hook), tool_name, arguments.clone()).await;
         if outcome.blocks() {
@@ -739,9 +1350,18 @@ async fn execute_tool(
             } else {
                 reason
             };
-            return Err(Error::new(ErrorCode::Conflict, message));
+            return ToolOutcome::Done(Err(Error::new(ErrorCode::Conflict, message)));
         }
     }
+
+    let arguments = match gate {
+        Some(gate) => match gate.check(tool_name, arguments).await {
+            GateResult::Allow(arguments) => arguments,
+            GateResult::Blocked(error) => return ToolOutcome::Done(Err(error)),
+            GateResult::Cancelled => return ToolOutcome::Cancelled,
+        },
+        None => arguments,
+    };
 
     let result = execute_inner(tool, arguments, timeout).await;
 
@@ -749,7 +1369,7 @@ async fn execute_tool(
     if let Some(hook) = &hooks {
         run_hook_after(Arc::clone(hook), tool_name, &result).await;
     }
-    result
+    ToolOutcome::Done(result)
 }
 
 /// 工具执行体：有 `call_async` 直接 await，否则 `spawn_blocking` 执行同步 `call`。
@@ -881,6 +1501,17 @@ fn new_session_id() -> SessionId {
     SessionId::parse(format!("sess-{millis}-{counter}")).expect("generated session id is valid")
 }
 
+/// 从 `plugin__<pluginId>__<tool>` 解析插件 ID。
+fn plugin_id_from_tool(name: &str) -> Option<String> {
+    let rest = name.strip_prefix("plugin__")?;
+    let (plugin_id, _tool) = rest.split_once("__")?;
+    if plugin_id.is_empty() {
+        None
+    } else {
+        Some(plugin_id.to_owned())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -889,15 +1520,15 @@ mod tests {
 
     use dsh_domain::{
         BoxFuture, EventLog, HookDecision, HookOutcome, ModelRequest, ModelStep, PromptSource,
-        Role, ToolHook, ToolRegistry,
+        Role, Tool, ToolHook, ToolRegistry,
     };
     use dsh_infra::{
         ClockTool, EchoTool, FakeModel, FakeScript, InMemorySessionEventLog,
         InMemorySessionRepository,
     };
     use dsh_types::{
-        Error, ErrorCode, JsonSchema, JsonValue, SessionEvent, ToolCallRequest, ToolDescriptor,
-        event_type,
+        Error, ErrorCode, JsonSchema, JsonValue, PolicyAction, PolicyRule, SessionEvent,
+        TimeoutAction, ToolCallRequest, ToolDescriptor, ToolPolicy, event_type,
     };
 
     use super::*;
@@ -908,6 +1539,11 @@ mod tests {
         registry.register(Arc::new(EchoTool));
         registry.register(Arc::new(ClockTool));
         Arc::new(registry)
+    }
+
+    fn test_tenant() -> &'static TenantId {
+        static TENANT: std::sync::OnceLock<TenantId> = std::sync::OnceLock::new();
+        TENANT.get_or_init(|| TenantId::parse("default").expect("default tenant"))
     }
 
     fn service_with_log(
@@ -982,6 +1618,111 @@ mod tests {
                 .count(),
             2
         );
+    }
+
+    #[tokio::test]
+    async fn plugin_tool_call_emits_and_persists_events() {
+        struct PluginNow;
+        impl Tool for PluginNow {
+            fn descriptor(&self) -> ToolDescriptor {
+                ToolDescriptor::new("plugin__demo__now", "插件时间", JsonSchema::empty_object())
+            }
+
+            fn call(&self, _arguments: JsonValue) -> Result<JsonValue, Error> {
+                Ok(serde_json::json!({"now": "2026-11-29T00:00:00Z"}))
+            }
+        }
+
+        struct PluginModel;
+        impl ModelPort for PluginModel {
+            fn step<'a>(
+                &'a self,
+                _request: ModelRequest,
+            ) -> BoxFuture<'a, Result<ModelStep, Error>> {
+                Box::pin(async move {
+                    Ok(ModelStep::ToolCalls {
+                        calls: vec![ToolCallRequest {
+                            tool_call_id: "call-plugin-1".to_owned(),
+                            name: "plugin__demo__now".to_owned(),
+                            arguments: serde_json::json!({}),
+                        }],
+                        text: None,
+                    })
+                })
+            }
+
+            fn name(&self) -> &'static str {
+                "plugin"
+            }
+        }
+
+        let registry = ToolRegistry::default();
+        registry.register(Arc::new(PluginNow));
+        let log = Arc::new(InMemorySessionEventLog::default());
+        let service = AgentService::new(
+            Arc::new(PluginModel),
+            Arc::new(registry),
+            Arc::new(InMemorySessionRepository::default()),
+            log.clone(),
+            Arc::new(RunRegistry::default()),
+            RunnerConfig {
+                max_steps: 1,
+                tool_timeout: Duration::from_secs(2),
+                model_timeout: Duration::from_secs(2),
+            },
+        );
+        let sink = CollectSink::default();
+        let outcome = service
+            .run(RunRequest::new(agent(), "time"), &sink, None)
+            .await
+            .expect("run");
+
+        let plugin_events: Vec<_> = sink
+            .events()
+            .into_iter()
+            .filter_map(|event| match event {
+                RunEvent::PluginToolCall {
+                    plugin_id,
+                    phase,
+                    success,
+                    ..
+                } => Some((plugin_id, phase, success)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            plugin_events,
+            vec![
+                ("demo".to_owned(), PluginEventPhase::Start, None),
+                ("demo".to_owned(), PluginEventPhase::Result, Some(true)),
+            ]
+        );
+
+        let stored = log
+            .list_after(&outcome.session_id, 0, 100, test_tenant())
+            .expect("list");
+        let persisted: Vec<_> = stored
+            .iter()
+            .filter(|event| event.event_type == event_type::PLUGIN_TOOL_CALL)
+            .collect();
+        assert_eq!(persisted.len(), 2);
+        assert_eq!(persisted[0].payload["phase"], "start");
+        assert_eq!(persisted[0].payload["pluginId"], "demo");
+        assert_eq!(persisted[1].payload["phase"], "result");
+        assert_eq!(persisted[1].payload["success"], true);
+
+        service
+            .record_plugin_event("activated", "demo", None)
+            .await
+            .expect("record lifecycle");
+        let lifecycle_session = SessionId::parse("plugin-lifecycle").expect("session id");
+        let lifecycle = log
+            .list_after(&lifecycle_session, 0, 10, test_tenant())
+            .expect("list lifecycle");
+        assert_eq!(lifecycle.len(), 1);
+        assert_eq!(lifecycle[0].event_type, event_type::PLUGIN_LIFECYCLE);
+        assert_eq!(lifecycle[0].payload["action"], "activated");
+        assert_eq!(lifecycle[0].payload["pluginId"], "demo");
     }
 
     #[tokio::test]
@@ -1112,7 +1853,7 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        let status = service.cancel(None, &agent()).expect("cancel");
+        let status = service.cancel(None, &agent(), None).await.expect("cancel");
         assert_eq!(status, RunStatus::Running);
         let outcome = running.await.expect("join").expect("run");
         assert_eq!(outcome.finish_reason, FinishReason::Cancelled);
@@ -1168,14 +1909,15 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert_eq!(
-            service.cancel(None, &agent()).expect("cancel"),
+            service.cancel(None, &agent(), None).await.expect("cancel"),
             RunStatus::Running
         );
         let outcome = running.await.expect("join").expect("run");
         assert_eq!(outcome.status, RunStatus::Cancelled);
         assert_eq!(
             service
-                .cancel(Some(&outcome.run_id), &agent())
+                .cancel(Some(&outcome.run_id), &agent(), None)
+                .await
                 .expect("repeat cancel"),
             RunStatus::Cancelled
         );
@@ -1214,7 +1956,7 @@ mod tests {
             .expect("second");
         assert_eq!(first.session_id, second.session_id);
         let session = sessions
-            .load(&second.session_id)
+            .load(&second.session_id, test_tenant())
             .expect("load")
             .expect("session");
         assert_eq!(session.messages.len(), 4);
@@ -1331,7 +2073,9 @@ mod tests {
             .await
             .expect("run");
 
-        let events = log.list_after(&outcome.session_id, 0, 100).expect("list");
+        let events = log
+            .list_after(&outcome.session_id, 0, 100, test_tenant())
+            .expect("list");
         let types: Vec<&str> = events
             .iter()
             .map(|event| event.event_type.as_str())
@@ -1367,7 +2111,11 @@ mod tests {
         struct FailingLog;
 
         impl EventLog for FailingLog {
-            fn append(&self, _event: SessionEvent) -> Result<SessionEvent, Error> {
+            fn append(
+                &self,
+                _event: SessionEvent,
+                _tenant: &TenantId,
+            ) -> Result<SessionEvent, Error> {
                 Err(Error::new(
                     ErrorCode::StorageUnavailable,
                     "event log unavailable",
@@ -1379,11 +2127,12 @@ mod tests {
                 _session_id: &SessionId,
                 _after_seq: u64,
                 _limit: usize,
+                _tenant: &TenantId,
             ) -> Result<Vec<SessionEvent>, Error> {
                 Ok(Vec::new())
             }
 
-            fn last_seq(&self, _session_id: &SessionId) -> Result<u64, Error> {
+            fn last_seq(&self, _session_id: &SessionId, _tenant: &TenantId) -> Result<u64, Error> {
                 Ok(0)
             }
         }
@@ -1417,13 +2166,21 @@ mod tests {
         }
 
         impl EventLog for CountingLog {
-            fn append(&self, event: SessionEvent) -> Result<SessionEvent, Error> {
-                self.inner.append(event)
+            fn append(
+                &self,
+                event: SessionEvent,
+                tenant: &TenantId,
+            ) -> Result<SessionEvent, Error> {
+                self.inner.append(event, tenant)
             }
 
-            fn append_many(&self, events: Vec<SessionEvent>) -> Result<Vec<SessionEvent>, Error> {
+            fn append_many(
+                &self,
+                events: Vec<SessionEvent>,
+                tenant: &TenantId,
+            ) -> Result<Vec<SessionEvent>, Error> {
                 self.batches.fetch_add(1, Ordering::Relaxed);
-                self.inner.append_many(events)
+                self.inner.append_many(events, tenant)
             }
 
             fn list_after(
@@ -1431,12 +2188,13 @@ mod tests {
                 session_id: &SessionId,
                 after_seq: u64,
                 limit: usize,
+                tenant: &TenantId,
             ) -> Result<Vec<SessionEvent>, Error> {
-                self.inner.list_after(session_id, after_seq, limit)
+                self.inner.list_after(session_id, after_seq, limit, tenant)
             }
 
-            fn last_seq(&self, session_id: &SessionId) -> Result<u64, Error> {
-                self.inner.last_seq(session_id)
+            fn last_seq(&self, session_id: &SessionId, tenant: &TenantId) -> Result<u64, Error> {
+                self.inner.last_seq(session_id, tenant)
             }
         }
 
@@ -1462,7 +2220,7 @@ mod tests {
         );
         assert_eq!(
             log.inner
-                .list_after(&outcome.session_id, 0, 100)
+                .list_after(&outcome.session_id, 0, 100, test_tenant())
                 .expect("list")
                 .len(),
             8,
@@ -1610,7 +2368,7 @@ mod tests {
         assert_eq!(first[1].1, "hi");
 
         let session = sessions
-            .load(&outcome.session_id)
+            .load(&outcome.session_id, test_tenant())
             .expect("load")
             .expect("session");
         assert!(
@@ -1786,5 +2544,471 @@ mod tests {
             "执行后调用一次 POST Hook"
         );
         assert_eq!(outcome.text, "done");
+    }
+
+    fn policy_runtime(
+        action: PolicyAction,
+        timeout: Duration,
+        on_timeout: TimeoutAction,
+    ) -> Arc<ToolPolicyRuntime> {
+        Arc::new(ToolPolicyRuntime::new(
+            ToolPolicy {
+                rules: vec![PolicyRule {
+                    tool: "counting".to_owned(),
+                    action,
+                    arguments: Vec::new(),
+                    reason: None,
+                }],
+                default: PolicyAction::Allow,
+            },
+            timeout,
+            on_timeout,
+        ))
+    }
+
+    fn policy_service(
+        tool: Arc<CountingTool>,
+        policy: Arc<ToolPolicyRuntime>,
+    ) -> Arc<AgentService> {
+        let registry = ToolRegistry::default();
+        registry.register(tool as Arc<dyn Tool>);
+        Arc::new(
+            AgentService::new(
+                Arc::new(ToolThenText {
+                    called: AtomicUsize::new(0),
+                }),
+                Arc::new(registry),
+                Arc::new(InMemorySessionRepository::default()),
+                Arc::new(InMemorySessionEventLog::default()),
+                Arc::new(RunRegistry::default()),
+                RunnerConfig {
+                    max_steps: 4,
+                    tool_timeout: Duration::from_secs(2),
+                    model_timeout: Duration::from_secs(2),
+                },
+            )
+            .with_tool_policy(policy),
+        )
+    }
+
+    /// 等待运行挂起并返回审批单 ID。
+    async fn wait_pending(service: &AgentService) -> String {
+        for _ in 0..400 {
+            if let Some(ticket) = service.runs().pending_approvals(None).first() {
+                return ticket.id.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("run did not suspend for approval");
+    }
+
+    #[tokio::test]
+    async fn policy_allow_executes_tool() {
+        let tool = Arc::new(CountingTool::default());
+        let service = policy_service(
+            tool.clone(),
+            policy_runtime(
+                PolicyAction::Allow,
+                Duration::from_secs(2),
+                TimeoutAction::Deny,
+            ),
+        );
+
+        let outcome = service
+            .run(
+                RunRequest::new(agent(), "go"),
+                &CollectSink::default(),
+                None,
+            )
+            .await
+            .expect("run");
+
+        assert_eq!(outcome.status, RunStatus::Completed);
+        assert_eq!(outcome.tool_calls[0].status, ToolCallStatus::Completed);
+        assert_eq!(tool.calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn policy_deny_short_circuits_tool() {
+        let tool = Arc::new(CountingTool::default());
+        let service = policy_service(
+            tool.clone(),
+            policy_runtime(
+                PolicyAction::Deny,
+                Duration::from_secs(2),
+                TimeoutAction::Deny,
+            ),
+        );
+
+        let outcome = service
+            .run(
+                RunRequest::new(agent(), "go"),
+                &CollectSink::default(),
+                None,
+            )
+            .await
+            .expect("run");
+
+        assert_eq!(outcome.tool_calls[0].status, ToolCallStatus::Failed);
+        assert_eq!(
+            outcome.tool_calls[0].error.as_ref().map(Error::code),
+            Some(ErrorCode::Conflict)
+        );
+        assert_eq!(tool.calls.load(Ordering::Relaxed), 0);
+        assert_eq!(outcome.text, "done");
+    }
+
+    #[tokio::test]
+    async fn policy_approve_resumes_after_approval() {
+        let tool = Arc::new(CountingTool::default());
+        let service = policy_service(
+            tool.clone(),
+            policy_runtime(
+                PolicyAction::Approve,
+                Duration::from_secs(2),
+                TimeoutAction::Deny,
+            ),
+        );
+        let sink = Arc::new(CollectSink::default());
+        let running = {
+            let service = Arc::clone(&service);
+            let sink = Arc::clone(&sink);
+            tokio::spawn(async move {
+                service
+                    .run(RunRequest::new(agent(), "go"), sink.as_ref(), None)
+                    .await
+            })
+        };
+
+        let approval_id = wait_pending(&service).await;
+        service
+            .runs()
+            .resolve_approval(&approval_id, ApprovalDecision::Approve { arguments: None })
+            .expect("approve");
+        let outcome = running.await.expect("join").expect("run");
+
+        assert_eq!(outcome.status, RunStatus::Completed);
+        assert_eq!(outcome.tool_calls[0].status, ToolCallStatus::Completed);
+        assert_eq!(tool.calls.load(Ordering::Relaxed), 1);
+        assert!(sink.events().iter().any(|event| matches!(
+            event,
+            RunEvent::ApprovalRequired { approval_id: id, .. } if id == &approval_id
+        )));
+        assert!(service.runs().pending_approvals(None).is_empty());
+    }
+
+    #[tokio::test]
+    async fn policy_approve_rejects_tool_but_run_continues() {
+        let tool = Arc::new(CountingTool::default());
+        let service = policy_service(
+            tool.clone(),
+            policy_runtime(
+                PolicyAction::Approve,
+                Duration::from_secs(2),
+                TimeoutAction::Deny,
+            ),
+        );
+        let running = {
+            let service = Arc::clone(&service);
+            tokio::spawn(async move {
+                service
+                    .run(
+                        RunRequest::new(agent(), "go"),
+                        &CollectSink::default(),
+                        None,
+                    )
+                    .await
+            })
+        };
+
+        let approval_id = wait_pending(&service).await;
+        service
+            .runs()
+            .resolve_approval(
+                &approval_id,
+                ApprovalDecision::Reject {
+                    reason: "not this time".to_owned(),
+                },
+            )
+            .expect("reject");
+        let outcome = running.await.expect("join").expect("run");
+
+        assert_eq!(outcome.status, RunStatus::Completed);
+        assert_eq!(outcome.tool_calls[0].status, ToolCallStatus::Failed);
+        assert_eq!(
+            outcome.tool_calls[0].error.as_ref().map(Error::message),
+            Some("not this time")
+        );
+        assert_eq!(tool.calls.load(Ordering::Relaxed), 0);
+        assert_eq!(outcome.text, "done");
+    }
+
+    #[tokio::test]
+    async fn policy_approval_timeout_defaults_to_deny() {
+        let tool = Arc::new(CountingTool::default());
+        let service = policy_service(
+            tool.clone(),
+            policy_runtime(
+                PolicyAction::Approve,
+                Duration::from_millis(20),
+                TimeoutAction::Deny,
+            ),
+        );
+
+        let outcome = service
+            .run(
+                RunRequest::new(agent(), "go"),
+                &CollectSink::default(),
+                None,
+            )
+            .await
+            .expect("run");
+
+        assert_eq!(outcome.tool_calls[0].status, ToolCallStatus::Failed);
+        assert_eq!(
+            outcome.tool_calls[0].error.as_ref().map(Error::code),
+            Some(ErrorCode::Conflict)
+        );
+        assert_eq!(tool.calls.load(Ordering::Relaxed), 0);
+        assert!(service.runs().pending_approvals(None).is_empty());
+    }
+
+    #[tokio::test]
+    async fn policy_approval_cancel_ends_run() {
+        let tool = Arc::new(CountingTool::default());
+        let service = policy_service(
+            tool.clone(),
+            policy_runtime(
+                PolicyAction::Approve,
+                Duration::from_secs(5),
+                TimeoutAction::Deny,
+            ),
+        );
+        let running = {
+            let service = Arc::clone(&service);
+            tokio::spawn(async move {
+                service
+                    .run(
+                        RunRequest::new(agent(), "go"),
+                        &CollectSink::default(),
+                        None,
+                    )
+                    .await
+            })
+        };
+
+        let _approval_id = wait_pending(&service).await;
+        service.cancel(None, &agent(), None).await.expect("cancel");
+        let outcome = running.await.expect("join").expect("run");
+
+        assert_eq!(outcome.status, RunStatus::Cancelled);
+        assert_eq!(outcome.finish_reason, FinishReason::Cancelled);
+        assert_eq!(tool.calls.load(Ordering::Relaxed), 0);
+    }
+
+    /// 第一次调用 `ask_user_question`，之后返回文本。
+    struct AskThenText {
+        called: AtomicUsize,
+    }
+
+    impl ModelPort for AskThenText {
+        fn step<'a>(&'a self, _request: ModelRequest) -> BoxFuture<'a, Result<ModelStep, Error>> {
+            let index = self.called.fetch_add(1, Ordering::Relaxed);
+            Box::pin(async move {
+                if index == 0 {
+                    Ok(ModelStep::ToolCalls {
+                        calls: vec![ToolCallRequest {
+                            tool_call_id: "call-q".to_owned(),
+                            name: ASK_USER_QUESTION_TOOL.to_owned(),
+                            arguments: serde_json::json!({
+                                "questions": [{
+                                    "id": "q1",
+                                    "question": "继续执行？",
+                                    "header": "确认",
+                                    "options": [{"label": "是"}, {"label": "否"}],
+                                    "multiSelect": false
+                                }]
+                            }),
+                        }],
+                        text: None,
+                    })
+                } else {
+                    Ok(ModelStep::Text {
+                        delta: "done".to_owned(),
+                    })
+                }
+            })
+        }
+
+        fn name(&self) -> &'static str {
+            "ask-then-text"
+        }
+    }
+
+    fn question_service(timeout: Duration) -> Arc<AgentService> {
+        let policy = Arc::new(ToolPolicyRuntime::new(
+            ToolPolicy::default(),
+            timeout,
+            TimeoutAction::Deny,
+        ));
+        Arc::new(
+            AgentService::new(
+                Arc::new(AskThenText {
+                    called: AtomicUsize::new(0),
+                }),
+                Arc::new(ToolRegistry::default()),
+                Arc::new(InMemorySessionRepository::default()),
+                Arc::new(InMemorySessionEventLog::default()),
+                Arc::new(RunRegistry::default()),
+                RunnerConfig {
+                    max_steps: 4,
+                    tool_timeout: Duration::from_secs(2),
+                    model_timeout: Duration::from_secs(2),
+                },
+            )
+            .with_tool_policy(policy),
+        )
+    }
+
+    async fn wait_pending_question(service: &AgentService) -> String {
+        for _ in 0..400 {
+            if let Some(ticket) = service.runs().pending_questions(None).first() {
+                return ticket.id.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("run did not suspend for question");
+    }
+
+    #[tokio::test]
+    async fn question_answer_resumes_run() {
+        let service = question_service(Duration::from_secs(2));
+        let sink = Arc::new(CollectSink::default());
+        let running = {
+            let service = Arc::clone(&service);
+            let sink = Arc::clone(&sink);
+            tokio::spawn(async move {
+                service
+                    .run(RunRequest::new(agent(), "go"), sink.as_ref(), None)
+                    .await
+            })
+        };
+
+        let question_id = wait_pending_question(&service).await;
+        assert!(sink.events().iter().any(|event| matches!(
+            event,
+            RunEvent::QuestionAsked { question_id: id, questions, .. }
+                if id == &question_id && questions.len() == 1
+        )));
+        service
+            .runs()
+            .resolve_question(
+                &question_id,
+                QuestionDecision::Answer(vec![dsh_types::QuestionAnswer {
+                    id: "q1".to_owned(),
+                    selected: vec!["是".to_owned()],
+                    custom: None,
+                }]),
+            )
+            .expect("answer");
+        let outcome = running.await.expect("join").expect("run");
+
+        assert_eq!(outcome.status, RunStatus::Completed);
+        assert_eq!(outcome.text, "done");
+        assert_eq!(outcome.tool_calls[0].status, ToolCallStatus::Completed);
+        assert_eq!(
+            outcome.tool_calls[0]
+                .result
+                .as_ref()
+                .and_then(|result| result.get("submitted"))
+                .and_then(|value| value.as_bool()),
+            Some(true)
+        );
+        assert!(service.runs().pending_questions(None).is_empty());
+    }
+
+    #[tokio::test]
+    async fn question_skip_continues_run() {
+        let service = question_service(Duration::from_secs(2));
+        let running = {
+            let service = Arc::clone(&service);
+            tokio::spawn(async move {
+                service
+                    .run(
+                        RunRequest::new(agent(), "go"),
+                        &CollectSink::default(),
+                        None,
+                    )
+                    .await
+            })
+        };
+
+        let question_id = wait_pending_question(&service).await;
+        service
+            .runs()
+            .resolve_question(
+                &question_id,
+                QuestionDecision::Skip {
+                    reason: "not now".to_owned(),
+                },
+            )
+            .expect("skip");
+        let outcome = running.await.expect("join").expect("run");
+
+        assert_eq!(outcome.status, RunStatus::Completed);
+        assert_eq!(outcome.text, "done");
+        assert_eq!(
+            outcome.tool_calls[0]
+                .result
+                .as_ref()
+                .and_then(|result| result.get("skipped"))
+                .and_then(|value| value.as_bool()),
+            Some(true)
+        );
+        assert!(service.runs().pending_questions(None).is_empty());
+    }
+
+    #[tokio::test]
+    async fn question_timeout_skips_and_continues() {
+        let service = question_service(Duration::from_millis(20));
+
+        let outcome = service
+            .run(
+                RunRequest::new(agent(), "go"),
+                &CollectSink::default(),
+                None,
+            )
+            .await
+            .expect("run");
+
+        assert_eq!(outcome.status, RunStatus::Completed);
+        assert_eq!(outcome.text, "done");
+        assert_eq!(outcome.tool_calls[0].status, ToolCallStatus::Completed);
+        assert!(service.runs().pending_questions(None).is_empty());
+    }
+
+    #[tokio::test]
+    async fn question_cancel_ends_run() {
+        let service = question_service(Duration::from_secs(5));
+        let running = {
+            let service = Arc::clone(&service);
+            tokio::spawn(async move {
+                service
+                    .run(
+                        RunRequest::new(agent(), "go"),
+                        &CollectSink::default(),
+                        None,
+                    )
+                    .await
+            })
+        };
+
+        let _question_id = wait_pending_question(&service).await;
+        service.cancel(None, &agent(), None).await.expect("cancel");
+        let outcome = running.await.expect("join").expect("run");
+
+        assert_eq!(outcome.status, RunStatus::Cancelled);
+        assert_eq!(outcome.finish_reason, FinishReason::Cancelled);
+        assert!(service.runs().pending_questions(None).is_empty());
     }
 }

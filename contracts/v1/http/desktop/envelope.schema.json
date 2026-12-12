@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.envelope",
+  "title": "DesktopApiEnvelope",
+  "description": "桌面端（/api/harness/**）统一响应信封：成功 code=00000，错误用 A 编码；data 为业务数据或 null。原生 0.2.2 端点（/api/agent/*、/api/sessions/*、/health）不使用本信封。",
+  "type": "object",
+  "required": ["code", "data"],
+  "properties": {
+    "code": { "type": "string" },
+    "info": { "type": ["string", "null"] },
+    "data": true
+  },
+  "additionalProperties": false
+}

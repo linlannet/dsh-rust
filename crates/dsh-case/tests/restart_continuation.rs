@@ -7,7 +7,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use dsh_case::{AgentService, CollectSink, RunRegistry, RunRequest, RunnerConfig, ToolRegistry};
 use dsh_domain::{BoxFuture, EventLog, ModelPort, ModelRequest, ModelStep, SessionRepository};
 use dsh_infra::{SqliteEventLog, SqliteSessionRepository, SqliteStore};
-use dsh_types::{AgentId, ContentBlock, Error, SessionId};
+use dsh_types::{AgentId, ContentBlock, Error, SessionId, TenantId};
+
+/// 默认租户（未启用多租户时的归属）。
+fn tenant() -> TenantId {
+    TenantId::parse("default").expect("default tenant")
+}
 
 /// 返回历史消息条数的模型，用于验证续跑时模型确实看到了首轮内容。
 struct HistoryModel {
@@ -102,7 +107,7 @@ async fn restart_reuses_history_and_event_sequence() {
         session_id = outcome.session_id.clone();
         first_text = outcome.text.clone();
         first_last_seq = SqliteEventLog::new(Arc::clone(&store))
-            .last_seq(&session_id)
+            .last_seq(&session_id, &tenant())
             .expect("last seq");
         assert_eq!(first_last_seq, 5, "新会话首轮应落 5 条事件");
     }
@@ -132,7 +137,7 @@ async fn restart_reuses_history_and_event_sequence() {
     assert_eq!(*model.seen.lock().expect("lock"), vec![3]);
 
     let session = SqliteSessionRepository::new(Arc::clone(&store))
-        .load(&session_id)
+        .load(&session_id, &tenant())
         .expect("load")
         .expect("present");
     assert_eq!(session.messages.len(), 4);
@@ -143,11 +148,11 @@ async fn restart_reuses_history_and_event_sequence() {
     // 事件 seq 跨重启接续：第二轮从 6 开始，共 4 条（无 session.created）
     let log = SqliteEventLog::new(Arc::clone(&store));
     assert_eq!(
-        log.last_seq(&session_id).expect("last seq"),
+        log.last_seq(&session_id, &tenant()).expect("last seq"),
         first_last_seq + 4
     );
     let appended = log
-        .list_after(&session_id, first_last_seq, 100)
+        .list_after(&session_id, first_last_seq, 100, &tenant())
         .expect("list after");
     let appended_types: Vec<&str> = appended
         .iter()

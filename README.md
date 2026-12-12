@@ -8,7 +8,7 @@
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](./LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-1.85%2B-orange.svg)](#6-技术栈)
 [![Edition](https://img.shields.io/badge/edition-2024-blue.svg)](#6-技术栈)
-[![Version](https://img.shields.io/badge/version-0.2.2-blue.svg)](#9-路线图)
+[![Version](https://img.shields.io/badge/version-0.2.3-blue.svg)](#10-路线图)
 
 ---
 
@@ -16,10 +16,10 @@
 
 基于 DeepSeek Harness 的 **Rust 版本实现**，目标是**一切皆插件**的 Rust 复刻，并持续迭代跟踪参考源与 Java 版的动态演进。
 
-当前版本 `0.2.2` 在 0.2.1 的持久化之上接入**插件宿主**：通过 stdio JSON-RPC 驱动外部进程，插件可贡献工具、提示词与工具 Hook；宿主崩溃按退避自动重启。
+当前版本 `0.2.3` 在 0.2.2 插件宿主之上完成**桌面接入 + 能力补全**：新增 `/api/harness/**` 桌面兼容面与 Managed sidecar 托管契约，并一次性交付审批与人工介入、鉴权与多租户、事件治理、可插拔存储、插件安全与契约冻结 `1.0.0`。
 
 - **端口**：`127.0.0.1:8090`（默认，可通过 `DSH_BIND_ADDR` 修改）
-- **契约版本**：`1.0.0-draft.1`（与产品版本独立，见 `contracts/VERSION`）
+- **契约版本**：`1.0.0`（与产品版本独立，见 `contracts/VERSION`）
 - **License**：见仓库根目录
 
 ---
@@ -36,29 +36,30 @@
 - [2. 快速开始](#2-快速开始)
 - [3. 架构与分层](#3-架构与分层)
 - [4. HTTP 与 SSE API](#4-http-与-sse-api)
-- [5. 契约（contracts）](#5-契约contracts)
-- [6. 技术栈](#6-技术栈)
-- [7. 质量门禁](#7-质量门禁)
-- [8. 文档](#8-文档)
-- [9. 路线图](#9-路线图)
+- [5. 与 dsh-desktop 联用](#5-与-dsh-desktop-联用)
+- [6. 契约（contracts）](#6-契约contracts)
+- [7. 技术栈](#7-技术栈)
+- [8. 质量门禁](#8-质量门禁)
+- [9. 文档](#9-文档)
+- [10. 路线图](#10-路线图)
 
 ---
 
 ## 1. 项目介绍
 
-dsh-rust 用 Rust 复刻 DeepSeek Harness 的核心形态。0.2.2 交付：
+dsh-rust 用 Rust 复刻 DeepSeek Harness 的核心形态。0.2.3 交付：
 
-- **可运行 HTTP 服务**：健康检查、阻塞消息、SSE 流式、取消、会话事件回放五个端点。
-- **ReAct 最小闭环**：模型推理 → 工具调用 → 工具结果回填 → 再推理 → 终止；默认步数上限 8。
-- **持久化与续跑**：SQLite 存会话投影与事件日志，重启后同一 `sessionId` 可继续对话。
-- **事件回放**：`session.created`/`message.appended`/`run.started`/`tool.*`/`run.*` 六类事件，按 `seq` 分页读取。
-- **模型双轨**：FakeModel（默认，可脚本化）与 DeepSeek Chat Completions 适配器（feature `deepseek`）。
-- **内置工具**：`echo`、`clock`、`read_file`（工作区沙箱、UTF-8、256 KiB 上限、5s 超时）。
-- **插件宿主**：`dsh-plugin-host` 以 stdio JSON-RPC 驱动外部宿主；插件工具以 `plugin__{id}__{name}` 前缀注册，支持提示词与 PRE/POST Hook，崩溃按 1s→30s 退避重启。
-- **插件管理端点**：`POST /plugins/install`（安装即激活）、`GET /plugins`（状态 + `hostAvailable`）、`POST /plugins/{pluginId}/deactivate`（幂等停用）。
-- **契约对齐**：SSE 事件 `chunk`/`tool_call`/`done`/`error`；seq 递增、单终态、keepalive 不占 seq；输出超预算以 `stream_budget_exceeded` 收尾。
+- **桌面兼容面**：`/api/harness/**` 统一 `{code,info,data}` 信封与 `A0xxx` 错误码；桌面 SSE profile 输出 `meta/chunk/step_break/tool_result/approval/question/done/error`。
+- **双契约并存**：`POST /api/agent/stream` 同时接受桌面 `message` 与原生 `content`，原生 0.2.2 端点与事件序列不变。
+- **Sidecar 托管**：`--bind/--api-key/--data-dir`、stdout 单行 ready、SIGTERM 优雅关闭与规范化退出码。
+- **审批与人工介入**：工具策略（`allow/deny/approve`）命中后挂起 run，批准/拒绝/超时收口；模型提问经 `question` 事件由用户回答或跳过。
+- **鉴权与多租户**：多 API Key（`X-API-Key`/`Bearer`）、管理端点与免鉴权白名单；`X-Tenant-Id` 行级隔离会话、事件与插件配置。
+- **长期运行**：事件归档/清理、会话 JSONL 导出、只读审计视图；`sqlite`/`memory` 存储后端可切换。
+- **插件治理**：清单验签、权限与路径校验、宿主实例池、单插件热重载、插件事件进入会话事件流与桌面 SSE。
+- **原生能力保留**：ReAct 闭环、SQLite 持久化与续跑、事件回放、FakeModel 默认 + 任意 OpenAI 兼容渠道（运行时配置）、`echo`/`clock`/`read_file` 与插件宿主。
+- **契约冻结**：`CONTRACT_VERSION = 1.0.0`，70 schema / 159 refs / 32 fixtures，validate 与 openapi check 全绿。
 
-本版本**不包含**：审批与权限矩阵、鉴权体系、多租户；插件事件只记日志不进 SSE。对应能力见 `docs/0.2.2/spec.md`。
+本版本**不包含**：数字人、设备配对、A2A、协作、频道、bot 等 T2 高级域的真实实现（仅降级空态）；插件签名为共享密钥 HMAC，容器隔离仅交付 `process`。连接器账号已在本版真实实现（见 §5.4）。详见 `docs/0.2.3/spec.md`。
 
 ---
 
@@ -80,7 +81,7 @@ cargo run -p dsh-runtime
 默认以 FakeModel 启动，监听 `127.0.0.1:8090`：
 
 ```text
-INFO dsh_runtime: dsh-runtime starting bind=127.0.0.1:8090 model="fake" store="sqlite" db=./data/dsh-rust.db tools=3 stream_budget_bytes=8388608 plugin_host="disabled" plugin_root=./plugins plugins=0 contract="1.0.0-draft.1" version="0.2.2"
+INFO dsh_runtime: dsh-runtime starting bind=127.0.0.1:8090 model="fake" store="sqlite" db=./data/dsh-rust.db tools=4 stream_budget_bytes=8388608 plugin_host="disabled" plugin_root=./plugins plugins=0 plugin_require_signature=false plugin_enforce_permissions=false plugin_instances=1 plugin_container_mode="process" api_key_set=false api_key_count=0 default_tenant=default desktop_compat=true compat_strict=false tool_policy_rules=0 approval_timeout_s=300 event_retention_days=0 event_archive_before_clean=true event_archive_dir=./data/archive contract="1.0.0" version="0.2.3"
 ```
 
 ### 2.3 调用示例
@@ -115,17 +116,18 @@ curl -s 'http://127.0.0.1:8090/api/sessions/sess-xxx/events?afterSeq=0&limit=200
 | 环境变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `DSH_BIND_ADDR` | `127.0.0.1:8090` | 监听地址 |
-| `DSH_MODEL` | `fake` | `fake` / `deepseek` |
+| `DSH_MODEL` | `fake` | `fake` / `deepseek`（决定首个种子渠道） |
 | `DSH_FAKE_SCRIPT` | `echo` | `echo` / `tool` |
 | `DSH_MAX_STEPS` | `8` | ReAct 步数上限 |
 | `DSH_TOOL_TIMEOUT_MS` | `5000` | 单次工具超时 |
 | `DSH_MODEL_TIMEOUT_MS` | `60000` | 模型超时 |
 | `DSH_WORKSPACE_ROOT` | 当前目录 | `read_file` 允许根 |
 | `DSH_READ_FILE_MAX_BYTES` | `262144` | 单文件读取上限 |
-| `DSH_MODEL_BASE_URL` | `https://api.deepseek.com` | 仅 deepseek |
-| `DEEPSEEK_API_KEY` | 无 | 仅 deepseek；缺失启动失败 |
+| `DSH_MODEL_BASE_URL` | `https://api.deepseek.com` | deepseek 种子渠道的基址（可运行时修改） |
+| `DEEPSEEK_API_KEY` | 无 | deepseek 种子渠道的初始 Key（可在模型页修改） |
 | `DSH_STORE` | `sqlite` | `sqlite` / `memory`；`memory` 为回滚通道 |
 | `DSH_DB_PATH` | `./data/dsh-rust.db` | 数据库路径，目录不存在则创建 |
+| `DSH_MODELS_FILE` | 与数据库同目录的 `models.json` | 模型渠道配置（保存/激活落盘，Unix 0600） |
 | `DSH_STREAM_BUDGET_BYTES` | `8388608` | 单 run SSE 字节预算 |
 | `DSH_PLUGIN_HOST_CMD` | 空 | 宿主可执行文件；不配置则不启动宿主 |
 | `DSH_PLUGIN_HOST_ARGS` | 空 | 宿主参数，空白分隔、按数组传递 |
@@ -133,12 +135,40 @@ curl -s 'http://127.0.0.1:8090/api/sessions/sess-xxx/events?afterSeq=0&limit=200
 | `DSH_PLUGIN_TOOL_TIMEOUT_MS` | `30000` | 插件工具调用超时 |
 | `DSH_PLUGIN_HOST_START_TIMEOUT_MS` | `10000` | 宿主握手超时 |
 | `DSH_PLUGIN_ADMIN_TOKEN` | 空 | 管理端点 token；未配置仅允许回环 |
+| `DSH_API_KEY` | 空 | 单一访问密钥；配置后启用鉴权 |
+| `DSH_API_KEYS` | 空 | 逗号分隔多 Key，支持 `key[:tenant]` |
+| `DSH_API_KEYS_FILE` | 空 | Key 文件（每行 `key[:tenant]`，支持注释） |
+| `DSH_DEFAULT_TENANT` | `default` | 未上报租户时的归属 |
+| `DSH_CORS_ORIGINS` | 空（回显） | 允许的 Origin 列表 |
+| `DSH_COMPAT_STRICT` | `0` | 关闭 `/api/harness` 兜底，未命中直接 404 |
+| `DSH_TOOL_POLICY` | 空 | 工具策略 JSON 文件路径 |
+| `DSH_APPROVAL_TIMEOUT_S` | `300` | 审批/提问等待超时，必须大于 0 |
+| `DSH_APPROVAL_ON_TIMEOUT` | `deny` | 审批超时动作：`allow` / `deny` |
+| `DSH_EVENT_RETENTION_DAYS` | `0` | 事件保留天数；0 表示不清理 |
+| `DSH_EVENT_ARCHIVE_BEFORE_CLEAN` | `1` | 清理前是否归档 |
+| `DSH_EVENT_ARCHIVE_DIR` | `./data/archive` | 归档目录 |
+| `DSH_PLUGIN_REQUIRE_SIGNATURE` | `0` | 是否强制插件清单验签 |
+| `DSH_PLUGIN_VERIFY_KEYS` | 空 | 验签密钥列表（逗号分隔） |
+| `DSH_PLUGIN_ENFORCE_PERMISSIONS` | `0` | 是否强制插件权限声明 |
+| `DSH_PLUGIN_HOST_INSTANCES` | `1` | 宿主实例数（至少 1） |
+| `DSH_PLUGIN_CONTAINER_MODE` | `process` | `none` / `process`（`docker` 未实现） |
+| `DSH_CONNECTOR_TOKEN_KEY` | 空（随机） | 连接器令牌缓存密钥（Base64 32 字节）；缺省生成随机会话密钥，重启即失效 |
+| `DSH_FEISHU_APP_ID` / `DSH_FEISHU_APP_SECRET` | 空 | 飞书连接器凭据；缺失时连接返回 `FEISHU_CREDENTIALS_REQUIRED` |
+| `DSH_WECOM_CORP_ID` / `DSH_WECOM_CORP_SECRET` | 空 | 企业微信连接器凭据 |
+| `DSH_DINGTALK_APP_KEY` / `DSH_DINGTALK_APP_SECRET` | 空 | 钉钉连接器凭据 |
+| `DSH_NOTION_CLIENT_ID` / `DSH_NOTION_CLIENT_SECRET` | 空 | Notion OAuth2；未配置时该连接器不注册 |
+| `DSH_LINEAR_CLIENT_ID` / `DSH_LINEAR_CLIENT_SECRET` | 空 | Linear OAuth2；未配置时该连接器不注册 |
+| `DSH_NOTION_REDIRECT_URI` / `DSH_LINEAR_REDIRECT_URI` | `http://localhost:8090/api/harness/connectors/accounts/{id}/oauth/callback` | OAuth 回调地址；默认端口随 Rust sidecar（8090），端口变化必须同步覆盖 |
 
-启用 DeepSeek：
+> **连接器回调端口差异（与 dsh-java 不同）**：Java 版连接器的默认回调是 `http://localhost:8080/api/harness/connectors/accounts/{id}/oauth/callback`（Java 服务端口），Rust sidecar 默认监听 **8090**，因此内建默认回调为 `http://localhost:8090/...`。在 Notion / Linear 控制台登记回调地址、在两个运行时之间切换、或修改 `--bind` 端口时，必须把 `DSH_NOTION_REDIRECT_URI` / `DSH_LINEAR_REDIRECT_URI` 改成与实际监听端口一致的地址，否则浏览器会被重定向到未监听的端口，回调无法换到令牌。
+
+启用 DeepSeek（启动环境只决定首个渠道，之后可在桌面「设置 → 模型」运行时增删改，无需重启）：
 
 ```bash
-DEEPSEEK_API_KEY=... DSH_MODEL=deepseek cargo run -p dsh-runtime --features deepseek
+DEEPSEEK_API_KEY=... DSH_MODEL=deepseek cargo run -p dsh-runtime
 ```
+
+模型设置写入 `DSH_MODELS_FILE`（默认 `./data/models.json`，Unix 0600）；`GET /api/harness/runtime/models` 仅返回启用且已选模型的渠道，不含 API Key 与基址。
 
 ### 2.5 测试与校验
 
@@ -164,7 +194,7 @@ apps/dsh-runtime        配置、装配、axum::serve、优雅关闭
         │        └── dsh-domain   Session、ModelPort、Tool、RunEvent
         │                    │
         │                    └── dsh-types   契约类型、错误模型、ID
-        └── dsh-infra      FakeModel/DeepSeek、内置工具、文件沙箱、内存存储
+        └── dsh-infra      FakeModel/OpenAI 兼容模型、内置工具、文件沙箱、内存存储
 ```
 
 依赖方向固定为 `http → case → domain → types`，`infra → domain`，`plugin-host → domain → types`；`dsh-types` 不依赖其它 workspace crate。
@@ -185,14 +215,26 @@ apps/dsh-runtime        配置、装配、axum::serve、优雅关闭
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/health` | `{status, version, contractVersion}` |
-| POST | `/api/agent/message` | 阻塞式 Agent 消息，返回 `AgentMessageResponse` |
-| POST | `/api/agent/stream` | SSE 流式输出 |
+| GET | `/health` | `{status, version, contractVersion}`，免鉴权 |
+| POST | `/api/agent/message` | 原生阻塞消息（`content[]`），返回 `AgentMessageResponse` |
+| POST | `/api/agent/stream` | SSE 流式；`message` 走桌面 profile，`content` 走原生 |
 | POST | `/api/agent/cancel` | 按 `runId` 或 `agentId` 取消 |
+| POST | `/api/agent/{agentId}/cancel` | 桌面取消路径 |
 | GET | `/api/sessions/{sessionId}/events` | 按 `seq` 分页回放会话事件（`afterSeq`/`limit`） |
-| POST | `/api/harness/plugins/install` | 安装并激活插件，返回插件状态 |
-| GET | `/api/harness/plugins` | 列出插件状态与 `hostAvailable` |
-| POST | `/api/harness/plugins/{pluginId}/deactivate` | 幂等停用；未知插件 `not_found` |
+| GET | `/api/sessions/{sessionId}/export` | 会话 JSONL 导出 |
+| GET | `/api/audit/sessions` | 只读审计分页 |
+| GET | `/api/harness/config/effective` | 版本与能力集，免鉴权 |
+| GET | `/api/harness/console/sessions` | 桌面会话列表（`limit`/`offset`） |
+| GET | `/api/harness/console/sessions/{id}/messages` | 会话消息投影 |
+| GET/POST | `/api/harness/plugins`、`/api/harness/plugins/install` | 插件列表与安装 |
+| POST | `/api/harness/plugins/activate`、`/{id}/enable｜disable｜reload｜deactivate｜uninstall` | 插件生命周期 |
+| GET/POST/PATCH/DELETE | `/api/agent/workspaces`、`/{name}` | 工作区 CRUD（沙箱根白名单内） |
+| GET/POST/DELETE | `/api/harness/settings/models`、`/settings/models/active`、`/settings/models/{channelCode}`、`/runtime/models`、`/channels/presets` | 模型设置：渠道 CRUD、激活、上游模型发现；配置落盘 `DSH_MODELS_FILE` |
+| GET/PUT | `/api/harness/settings/policies` | 工具策略 |
+| GET | `/api/harness/approvals/runtime/pending`、`/api/harness/questions/runtime/pending` | 待审批 / 待回答 |
+| POST | `/api/harness/approvals/runtime/{id}/resolve`、`/{id}/approve｜reject` | 审批裁决 |
+| POST | `/api/harness/questions/runtime/{id}/answer`、`/{id}/answer｜skip` | 提问回答 / 跳过 |
+| GET/POST/DELETE | `/api/harness/settings/api-keys` | API Key 管理 |
 
 错误映射：`invalid_request→400`、`not_found→404`、`conflict→409`、`timeout→504`、`unavailable→503`、`storage_unavailable→503`、`invalid_response→502`、`internal→500`；错误体统一 `{code, message, retryable?, traceId?}`。
 
@@ -216,13 +258,54 @@ data: {"finishReason":"stop"}
 
 ---
 
-## 5. 契约（contracts）
+## 5. 与 dsh-desktop 联用
+
+### 5.1 启动顺序（External）
+
+1. 启动 `dsh-runtime`（默认 `127.0.0.1:8090`）。
+2. 桌面探测 `127.0.0.1:8090`，或读取 `DSH_AGENT_URL` 指向的地址。
+3. 桌面通过 `GET /api/harness/config/effective` 判定就绪，再进入会话。
+
+```bash
+DSH_AGENT_URL=http://127.0.0.1:8090
+```
+
+### 5.2 Managed sidecar
+
+桌面把 `dsh-runtime` 作为 sidecar 拉起：
+
+```bash
+dsh-runtime --bind 127.0.0.1:0 --api-key <随机 key> --data-dir <appdata>
+```
+
+- 绑定成功后 stdout 首行输出 `{"event":"ready","host":"127.0.0.1","port":<实际端口>,"version":"0.2.3","contract":"1.0.0"}`，日志写 stderr。
+- 桌面读取 ready 行获取端口，并在后续请求注入 `X-API-Key`。
+- 关闭时先发 SIGTERM，进程在 10s 内退出（exit 0），插件宿主子进程随之退出。
+
+> **桌面 0.2.3 运行时选择**：External 仍优先；Managed 默认拉起内嵌 Java JAR（EMIS / Bot / 数字人等能力由 dsh-java 实现；连接器两端均已实现，Rust 侧见 §5.4），设置 `DSH_AGENT_RUNTIME=rust` 或 `DSH_RUST_BIN` 才切换到本 sidecar；Java 运行时 / JAR 缺失时桌面会自动回退 Rust。Rust sidecar 的模型可在桌面「设置 → 模型」运行时保存、激活或删除，启动环境（`DSH_MODEL` / `DEEPSEEK_API_KEY`）仅决定首个种子渠道，配置落盘 `DSH_MODELS_FILE`。
+
+### 5.3 鉴权
+
+- 配置 `DSH_API_KEY` 后，除 `GET /health`、`GET /api/harness/config/effective` 与连接器 OAuth 回调（`GET /api/harness/connectors/accounts/{id}/oauth/callback`）外的端点需要 `X-API-Key` 或 `Authorization: Bearer`。
+- 未配置时不校验，External 模式开箱即用。
+- 管理端点（策略、API Key、插件管理）需 `DSH_PLUGIN_ADMIN_TOKEN` 或回环访问。
+
+### 5.4 能力边界
+
+- T0/T1：会话、消息、流式、取消、插件页、工作区、模型设置读写、审批/提问运行时面均已实现。
+- 连接器账号：`/api/harness/connectors/**` 评估目录、账号状态、连接/回调/刷新/断开；飞书/企业微信/钉钉为服务端取号，Notion/Linear 为 OAuth2；令牌 AES-256-GCM 密文缓存，响应永不包含令牌。OAuth 回调默认端口 Rust 为 **8090**、Java 为 8080，切换运行时或改 `--bind` 时须覆盖 `DSH_{NOTION,LINEAR}_REDIRECT_URI`。
+- T2：数字人、设备、A2A、协作、频道、bot 等返回空态并带 `X-DSH-Degraded: 1`；`DSH_COMPAT_STRICT=1` 时改为 404。
+- 桌面审批/提问 UI 与 Managed（Java/Rust）拉起逻辑已随 `dsh-desktop` 0.2.3 同版本交付。
+
+---
+
+## 6. 契约（contracts）
 
 `contracts/` 与工作区版本独立演进：
 
-- `contracts/VERSION`：契约版本，当前 `1.0.0-draft.1`
-- `contracts/v1/`：schema（common/http/sse/plugin-host/plugin-manifest/persistence/config/external）与生成的 `openapi.yaml`
-- `contracts/fixtures/`：8 组样例（4 组手写、4 组运行时导出）
+- `contracts/VERSION`：契约版本，当前 `1.0.0`
+- `contracts/v1/`：schema（common/http/desktop/sse/plugin-host/plugin-manifest/persistence/config/policy/external）与生成的 `openapi.yaml`
+- `contracts/fixtures/`：28 组样例（手写 + 运行时导出），覆盖桌面、审批、提问、审计、导出、API Key 与插件事件
 - `contracts/tools/`：validate、record、replay、diff 与 `generate-openapi.mjs`
 - `contracts/policy/`：兼容、版本与废弃规则
 
@@ -230,7 +313,7 @@ data: {"finishReason":"stop"}
 
 ---
 
-## 6. 技术栈
+## 7. 技术栈
 
 | 项 | 版本/选型 |
 | --- | --- |
@@ -239,27 +322,27 @@ data: {"finishReason":"stop"}
 | 异步 | Tokio 1（rt-multi-thread/macros/time/sync/net/signal） |
 | 序列化 | serde 1 + serde_json 1 |
 | 日志 | tracing 0.1 + tracing-subscriber 0.3 |
-| DeepSeek | reqwest 0.12（可选 feature `deepseek`，rustls） |
+| 模型 | reqwest 0.12（OpenAI 兼容渠道，rustls；`deepseek` 为空 feature） |
 | 存储 | rusqlite 0.40（`bundled`，仅 `dsh-infra`）+ `spawn_blocking` 桥接 |
 | 契约校验 | Node.js + `contracts/tools/*.mjs` |
 
 ---
 
-## 7. 质量门禁
+## 8. 质量门禁
 
 | 门禁 | 命令 | 当前状态 |
 | --- | --- | --- |
 | 格式 | `cargo fmt --all --check` | 通过 |
 | 静态检查 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | 通过 |
-| 测试 | `cargo test --workspace --all-features` | 140 passed |
-| 契约校验 | `node contracts/tools/validate.mjs` | 33 schema / 70 refs / 14 fixtures，0 警告 |
+| 测试 | `cargo test --workspace --all-features` | 307 passed |
+| 契约校验 | `node contracts/tools/validate.mjs` | 70 schema / 159 refs / 32 fixtures，0 警告 |
 | openapi 一致性 | `node contracts/tools/generate-openapi.mjs --check` | 通过 |
 
 CI 见 `.github/workflows/ci.yml`，与上表命令一致。
 
 ---
 
-## 8. 文档
+## 9. 文档
 
 - `docs/0.1.0/`：骨架版本四件套
 - `docs/0.2.0/`：HTTP + ReAct 最小闭环四件套
@@ -269,12 +352,15 @@ CI 见 `.github/workflows/ci.yml`，与上表命令一致。
 - `docs/0.2.2/tasks.md`：编码任务与完成状态
 - `docs/0.2.2/release-notes-v0.2.2.md`（英文版 `release-notes-v0.2.2.en.md`）：面向使用者的发布说明（新特性、行为变化、升级指南）
 - `docs/0.2.2/release-v0.2.2-development-notes.md`：验证结论与已知限制
+- `docs/0.2.3/spec.md` / `design.md` / `tasks.md`：桌面接入与能力补全需求、设计与任务
+- `docs/0.2.3/release-notes-v0.2.3.md`（英文版 `release-notes-v0.2.3.en.md`）：0.2.3 发布说明（含 P17 收口与端点联调结论）
+- `docs/0.2.3/release-v0.2.3-development-notes.md`：验证结论与已知限制
 - `contracts/README.md`：契约目录与录制流程
 - `AGENTS.md` / `llms.txt`：AI 编码助手入口
 
 ---
 
-## 9. 路线图
+## 10. 路线图
 
 | 阶段 | 目标 | 说明 |
 | --- | --- | --- |
@@ -282,5 +368,5 @@ CI 见 `.github/workflows/ci.yml`，与上表命令一致。
 | 0.2.0 | 可运行 HTTP + ReAct 最小闭环 | Axum/Tokio、SSE、工具、Fake/DeepSeek、契约回放 |
 | 0.2.1 | 持久化与回放 | 会话/事件落 SQLite、重启续跑、事件回放端点、SSE 输出预算 |
 | 0.2.2 | 插件宿主 | stdio JSON-RPC 宿主、生命周期、工具/提示词/Hook、管理端点、退避重启（已交付） |
-| 0.2.3 | 审批与权限矩阵 | 工具策略、审批事件与运行期挂起 |
-| 后续 | 对齐参考源能力面 | 按参考源与 dsh-java 的升级项逐版对齐 |
+| 0.2.3 | 桌面接入 + 能力补全（综合交付） | 桌面兼容面（`/api/harness` 信封、桌面 SSE profile）+ Managed sidecar 托管契约；并吸收原 0.2.4/后续的全部已知范围：审批与权限矩阵、人工介入、完整鉴权与多租户、事件归档/清理与会话导出审计、可插拔存储后端、插件安全（签名/沙箱/权限声明）、宿主多实例/热重载、插件事件流扩展，契约冻结 `1.0.0`；桌面侧拉起与审批/提问 UI 在 `dsh-desktop` 仓库协同（已交付） |
+| 后续 | 未枚举的新能力面 | 本版已纳入所有当前已知项；仅留真正新增的能力面（参考源/dsh-java 后续具体化的项）按需逐版对齐 |

@@ -1,4 +1,6 @@
-//! DeepSeek Chat Completions 适配器（feature `deepseek`）。
+//! OpenAI 兼容 Chat Completions 适配器。
+//!
+//! 任意实现 `POST {base}/chat/completions` 的服务均可复用；DeepSeek 仅是其中一种。
 
 use std::time::Duration;
 
@@ -7,27 +9,41 @@ use dsh_types::{Error, ErrorCode, JsonValue, ToolCallRequest};
 use serde::Deserialize;
 use serde_json::json;
 
-/// DeepSeek 模型适配器。
+/// OpenAI 兼容模型适配器。
 #[derive(Debug, Clone)]
-pub struct DeepSeekModel {
+pub struct OpenAiCompatibleModel {
     client: reqwest::Client,
     api_key: String,
     base_url: String,
     model: String,
 }
 
-impl DeepSeekModel {
-    /// 构造适配器。
+impl OpenAiCompatibleModel {
+    /// 构造适配器；`api_key`/`base_url`/`model` 任一为空返回 `Unavailable`。
     pub fn new(
         api_key: impl Into<String>,
         base_url: impl Into<String>,
         model: impl Into<String>,
     ) -> Result<Self, Error> {
         let api_key = api_key.into();
+        let base_url = base_url.into();
+        let model = model.into();
         if api_key.trim().is_empty() {
             return Err(Error::new(
                 ErrorCode::Unavailable,
-                "DEEPSEEK_API_KEY is required for deepseek model",
+                "apiKeyRef is required for openai compatible channel",
+            ));
+        }
+        if base_url.trim().is_empty() {
+            return Err(Error::new(
+                ErrorCode::Unavailable,
+                "baseUrl is required for openai compatible channel",
+            ));
+        }
+        if model.trim().is_empty() {
+            return Err(Error::new(
+                ErrorCode::Unavailable,
+                "modelCode is required for openai compatible channel",
             ));
         }
         let client = reqwest::Client::builder()
@@ -42,11 +58,22 @@ impl DeepSeekModel {
         Ok(Self {
             client,
             api_key,
-            base_url: base_url.into(),
-            model: model.into(),
+            base_url,
+            model,
         })
     }
+
+    /// 覆盖模型请求超时（链式）。
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        if let Ok(client) = reqwest::Client::builder().timeout(timeout).build() {
+            self.client = client;
+        }
+        self
+    }
 }
+
+/// DeepSeek 历史别名：DeepSeek 属于 OpenAI 兼容服务。
+pub type DeepSeekModel = OpenAiCompatibleModel;
 
 #[derive(Debug, Deserialize)]
 struct ChatResponse {
@@ -79,7 +106,7 @@ struct FunctionCall {
     arguments: String,
 }
 
-impl ModelPort for DeepSeekModel {
+impl ModelPort for OpenAiCompatibleModel {
     fn step<'a>(&'a self, request: ModelRequest) -> BoxFuture<'a, Result<ModelStep, Error>> {
         Box::pin(async move {
             let messages: Vec<JsonValue> = request
@@ -142,14 +169,14 @@ impl ModelPort for DeepSeekModel {
                 };
                 return Err(Error::new(
                     code,
-                    format!("deepseek http {}: {}", status.as_u16(), text),
+                    format!("model http {}: {}", status.as_u16(), text),
                 ));
             }
 
             let payload: ChatResponse = response.json().await.map_err(|error| {
                 Error::new(
                     ErrorCode::InvalidResponse,
-                    format!("failed to decode deepseek response: {error}"),
+                    format!("failed to decode model response: {error}"),
                 )
             })?;
             parse_message(payload)
@@ -157,17 +184,17 @@ impl ModelPort for DeepSeekModel {
     }
 
     fn name(&self) -> &'static str {
-        "deepseek"
+        "openai-compatible"
     }
 }
 
 fn map_reqwest(error: reqwest::Error) -> Error {
     if error.is_timeout() {
-        Error::new(ErrorCode::Timeout, "deepseek request timed out")
+        Error::new(ErrorCode::Timeout, "model request timed out")
     } else {
         Error::new(
             ErrorCode::Unavailable,
-            format!("deepseek request failed: {error}"),
+            format!("model request failed: {error}"),
         )
     }
 }
@@ -177,7 +204,7 @@ fn parse_message(payload: ChatResponse) -> Result<ModelStep, Error> {
         .choices
         .into_iter()
         .next()
-        .ok_or_else(|| Error::new(ErrorCode::InvalidResponse, "deepseek returned no choices"))?
+        .ok_or_else(|| Error::new(ErrorCode::InvalidResponse, "model returned no choices"))?
         .message;
 
     if message.tool_calls.is_empty() {
@@ -213,8 +240,17 @@ mod tests {
 
     #[test]
     fn rejects_empty_api_key() {
-        let error = DeepSeekModel::new("", "https://api.deepseek.com", "deepseek-chat")
+        let error = OpenAiCompatibleModel::new("", "https://api.deepseek.com", "deepseek-chat")
             .expect_err("missing key");
+        assert_eq!(error.code(), ErrorCode::Unavailable);
+    }
+
+    #[test]
+    fn rejects_empty_base_url_and_model() {
+        let error = OpenAiCompatibleModel::new("sk", " ", "deepseek-chat").expect_err("base");
+        assert_eq!(error.code(), ErrorCode::Unavailable);
+        let error =
+            OpenAiCompatibleModel::new("sk", "https://api.deepseek.com", "").expect_err("model");
         assert_eq!(error.code(), ErrorCode::Unavailable);
     }
 

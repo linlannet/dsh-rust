@@ -392,6 +392,13 @@ for (const dir of metaFiles(join(FIX, "persistence"))) {
         return;
       }
       for (const issue of check(event, contract.schema, where, contract.file)) fail(issue);
+      const payloadPath = meta.contracts?.payloads?.[event.type];
+      if (payloadPath) {
+        const payload = loadSchema(payloadPath, metaFile);
+        if (payload) {
+          for (const issue of check(event.payload, payload.schema, `${where}.payload`, payload.file)) fail(issue);
+        }
+      }
     });
 }
 

@@ -1,0 +1,17 @@
+{
+  "scenario": "http/desktop/009-api-keys",
+  "contracts": {
+    "request": "v1/http/desktop/empty-request.schema.json",
+    "response": "v1/http/desktop/api-keys.response.schema.json"
+  },
+  "origin": "handwritten-sample",
+  "recorded": false,
+  "capturedAt": null,
+  "source": {
+    "repo": null,
+    "commit": null,
+    "endpoint": "GET /api/harness/settings/api-keys"
+  },
+  "normalized": ["id", "hint", "createdAt"],
+  "redacted": ["apiKey", "authorization"]
+}

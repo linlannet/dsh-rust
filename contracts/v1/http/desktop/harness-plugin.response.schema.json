@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.harness-plugin.response",
+  "title": "DesktopHarnessPluginEnvelope",
+  "description": "插件动作（activate/enable/disable/reload）响应：统一信封包裹单个 HarnessPlugin。",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "properties": {
+        "data": { "$ref": "harness-plugin.schema.json" }
+      }
+    }
+  ]
+}

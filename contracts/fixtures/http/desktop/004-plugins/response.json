@@ -1,0 +1,11 @@
+{
+  "code": "00000",
+  "info": "ok",
+  "data": [
+    {
+      "pluginId": "sample-plugin",
+      "pluginVersion": "0.1.0",
+      "status": "ACTIVE"
+    }
+  ]
+}

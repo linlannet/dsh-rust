@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.model-setting",
+  "title": "DesktopModelSetting",
+  "description": "GET /api/harness/settings/models 列表项，字段对齐 dsh-desktop/src/types.ts 的 ModelSetting。",
+  "type": "object",
+  "required": ["modelCode"],
+  "properties": {
+    "channelCode": { "type": "string" },
+    "displayName": { "type": "string" },
+    "providerCode": { "type": "string" },
+    "modelCode": { "type": "string" },
+    "baseUrl": { "type": "string" },
+    "apiKeyRef": { "type": "string" },
+    "protocol": { "type": "string" },
+    "enabled": { "type": "boolean" },
+    "active": { "type": "boolean" },
+    "updatedAt": { "type": "string", "format": "date-time" }
+  },
+  "additionalProperties": false
+}

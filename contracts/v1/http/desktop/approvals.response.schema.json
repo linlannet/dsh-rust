@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.approvals.response",
+  "title": "DesktopApprovalsEnvelope",
+  "description": "GET /api/harness/approvals/runtime/pending 响应：统一信封包裹 RuntimeApproval 数组（无待审批为 []）。",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": { "$ref": "approval.schema.json" }
+        }
+      }
+    }
+  ]
+}

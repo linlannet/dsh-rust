@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.api-key.response",
+  "title": "DesktopApiKeyEnvelope",
+  "description": "POST /api/harness/settings/api-keys 响应：统一信封包裹新增后的脱敏 key。",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "properties": {
+        "data": { "$ref": "api-key.schema.json" }
+      }
+    }
+  ]
+}

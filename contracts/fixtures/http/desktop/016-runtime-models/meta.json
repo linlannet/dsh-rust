@@ -1,0 +1,17 @@
+{
+  "scenario": "http/desktop/016-runtime-models",
+  "contracts": {
+    "request": "v1/http/desktop/empty-request.schema.json",
+    "response": "v1/http/desktop/models.response.schema.json"
+  },
+  "origin": "handwritten-sample",
+  "recorded": false,
+  "capturedAt": null,
+  "source": {
+    "repo": null,
+    "commit": null,
+    "endpoint": "GET /api/harness/runtime/models"
+  },
+  "normalized": [],
+  "redacted": ["apiKeyRef", "apiKey", "authorization"]
+}

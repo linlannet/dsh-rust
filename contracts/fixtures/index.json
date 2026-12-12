@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0-draft.1",
+  "version": "1.0.0",
   "cases": [
     {
       "id": "http.agent-message.001-basic",
@@ -172,6 +172,244 @@
       "appliesTo": [
         "java",
         "rust"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "persistence.plugin.003-plugin-events",
+      "path": "persistence/003-plugin-events",
+      "tags": [
+        "persistence",
+        "plugin"
+      ],
+      "appliesTo": [
+        "java",
+        "rust"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.desktop.001-config-effective",
+      "path": "http/desktop/001-config-effective",
+      "tags": [
+        "desktop",
+        "http",
+        "health"
+      ],
+      "appliesTo": [
+        "rust"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.desktop.002-sessions",
+      "path": "http/desktop/002-sessions",
+      "tags": [
+        "desktop",
+        "http",
+        "sessions"
+      ],
+      "appliesTo": [
+        "rust"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.desktop.003-session-messages",
+      "path": "http/desktop/003-session-messages",
+      "tags": [
+        "desktop",
+        "http",
+        "messages"
+      ],
+      "appliesTo": [
+        "rust"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.desktop.004-plugins",
+      "path": "http/desktop/004-plugins",
+      "tags": [
+        "desktop",
+        "http",
+        "plugins"
+      ],
+      "appliesTo": [
+        "rust"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.desktop.005-approvals",
+      "path": "http/desktop/005-approvals",
+      "tags": [
+        "desktop",
+        "http",
+        "approvals"
+      ],
+      "appliesTo": [
+        "rust"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.desktop.006-policies",
+      "path": "http/desktop/006-policies",
+      "tags": [
+        "desktop",
+        "http",
+        "policy"
+      ],
+      "appliesTo": [
+        "rust"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.desktop.007-questions",
+      "path": "http/desktop/007-questions",
+      "tags": [
+        "desktop",
+        "http",
+        "questions"
+      ],
+      "appliesTo": [
+        "rust"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.desktop.008-question-answer",
+      "path": "http/desktop/008-question-answer",
+      "tags": [
+        "desktop",
+        "http",
+        "questions"
+      ],
+      "appliesTo": [
+        "rust"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.desktop.009-api-keys",
+      "path": "http/desktop/009-api-keys",
+      "tags": [
+        "desktop",
+        "http",
+        "auth"
+      ],
+      "appliesTo": [
+        "rust"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.desktop.010-api-key-add",
+      "path": "http/desktop/010-api-key-add",
+      "tags": [
+        "desktop",
+        "http",
+        "auth"
+      ],
+      "appliesTo": [
+        "rust"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.desktop.011-api-key-remove",
+      "path": "http/desktop/011-api-key-remove",
+      "tags": [
+        "desktop",
+        "http",
+        "auth"
+      ],
+      "appliesTo": [
+        "rust"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.desktop.012-audit-sessions",
+      "path": "http/desktop/012-audit-sessions",
+      "tags": [
+        "desktop",
+        "http",
+        "audit"
+      ],
+      "appliesTo": [
+        "rust"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.plugins.002-reload",
+      "path": "http/plugins/002-reload",
+      "tags": [
+        "http",
+        "plugins",
+        "reload"
+      ],
+      "appliesTo": [
+        "rust"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.desktop.013-model-save",
+      "path": "http/desktop/013-model-save",
+      "tags": [
+        "desktop",
+        "http",
+        "models"
+      ],
+      "appliesTo": [
+        "rust",
+        "java"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.desktop.014-model-active",
+      "path": "http/desktop/014-model-active",
+      "tags": [
+        "desktop",
+        "http",
+        "models"
+      ],
+      "appliesTo": [
+        "rust",
+        "java"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.desktop.015-model-discover",
+      "path": "http/desktop/015-model-discover",
+      "tags": [
+        "desktop",
+        "http",
+        "models"
+      ],
+      "appliesTo": [
+        "rust",
+        "java"
+      ],
+      "status": "handwritten-sample"
+    },
+    {
+      "id": "http.desktop.016-runtime-models",
+      "path": "http/desktop/016-runtime-models",
+      "tags": [
+        "desktop",
+        "http",
+        "models"
+      ],
+      "appliesTo": [
+        "rust",
+        "java"
       ],
       "status": "handwritten-sample"
     }

@@ -1,0 +1,17 @@
+{
+  "scenario": "http/desktop/001-config-effective",
+  "contracts": {
+    "request": "v1/http/desktop/empty-request.schema.json",
+    "response": "v1/http/desktop/config-effective.response.schema.json"
+  },
+  "origin": "handwritten-sample",
+  "recorded": false,
+  "capturedAt": null,
+  "source": {
+    "repo": null,
+    "commit": null,
+    "endpoint": "GET /api/harness/config/effective"
+  },
+  "normalized": ["version"],
+  "redacted": ["apiKey", "authorization"]
+}

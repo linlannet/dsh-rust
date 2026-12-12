@@ -1,0 +1,22 @@
+{
+  "code": "00000",
+  "info": "ok",
+  "data": [
+    {
+      "questionId": "qst-1730000000000-1",
+      "questions": [
+        {
+          "id": "q1",
+          "question": "是否继续执行清理？",
+          "header": "确认",
+          "options": [
+            { "label": "继续", "description": "执行清理并保留备份" },
+            { "label": "取消", "description": "跳过本次清理" }
+          ],
+          "multiSelect": false
+        }
+      ],
+      "createdAt": "2026-11-29T10:00:00Z"
+    }
+  ]
+}

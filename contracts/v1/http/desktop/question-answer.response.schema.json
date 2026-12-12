@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.question-answer.response",
+  "title": "DesktopQuestionAnswerEnvelope",
+  "description": "回答或跳过问题的响应：统一信封包裹 {submitted, error?}。",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {
+            "submitted": { "type": "boolean" },
+            "error": { "type": ["string", "null"] }
+          },
+          "required": ["submitted"],
+          "additionalProperties": false
+        }
+      }
+    }
+  ]
+}
