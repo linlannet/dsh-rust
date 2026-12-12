@@ -201,7 +201,7 @@ The desktop only relies on streaming with the `message` body and the `/api/harne
 | `cargo fmt --all -- --check` | Pass |
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | Pass |
 | `cargo test --workspace --all-features` | **326 passed / 0 failed** |
-| `node contracts/tools/validate.mjs` | **70 schemas / 159 refs / 32 fixtures / 0 warnings** |
+| `node contracts/tools/validate.mjs` | **76 schemas / 180 refs / 35 fixtures / 0 warnings** |
 | `node contracts/tools/generate-openapi.mjs --check` | No diff |
 | `sidecar-smoke` (Unix) | spawn → ready → auth 401/200 → SIGTERM → exit 0; with MockHost enabled the host child is reaped too |
 | Desktop GUI smoke (ManagedRust) | dev build launch → chat → approval suspend/resume → `done` → graceful exit, no orphan process |
@@ -242,6 +242,6 @@ The desktop only relies on streaming with the `message` body and the `/api/harne
 
 ## 8. Implementation closeout (2026-12-12)
 
-- Aligned with the dsh-java 0.2.3 closeout: the sole adopted alpha.4 item (`environmentMode` metadata) was reviewed and kept behavior-neutral; the three not-applicable assessments remain. No dependency, module, or database table was added.
-- Full gate re-run passed: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-features` (307 passed / 0 failed), contract validation (70 schemas / 159 refs / 32 fixtures / 0 warnings), and `generate-openapi.mjs --check` with no diff.
+- Aligned with the dsh-java 0.2.3 closeout: the sole adopted alpha.4 item (`environmentMode` metadata) was reviewed and kept behavior-neutral; the three not-applicable assessments remain. P19 connector accounts (7 endpoints / 5 providers / AES-256-GCM token cache) were added the same day, moving connectors out of the T2 degraded surface.
+- Full gate re-run passed: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-features` (326 passed / 0 failed), contract validation (76 schemas / 180 refs / 35 fixtures / 0 warnings), and `generate-openapi.mjs --check` with no diff.
 - Product version `0.2.3` and contract version `1.0.0` are unchanged; stale wording in `llms.txt` and `CHANGELOG.md` was corrected.

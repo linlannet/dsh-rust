@@ -57,7 +57,7 @@ All changes are recorded in [CHANGELOG](./CHANGELOG.md). This README keeps only 
 - **Long-running operation**: event archival/cleanup, JSONL session export, read-only audit view; `sqlite`/`memory` backends are switchable.
 - **Plugin governance**: manifest verification, permission and path checks, host instance pool, per-plugin hot reload, plugin events in the session stream and desktop SSE.
 - **Native capabilities retained**: ReAct loop, SQLite persistence and continuation, event replay, FakeModel by default plus runtime-configurable OpenAI-compatible channels, `echo`/`clock`/`read_file` and the plugin host.
-- **Contract freeze**: `CONTRACT_VERSION = 1.0.0`, 70 schemas / 159 refs / 32 fixtures; validate and openapi check pass.
+- **Contract freeze**: `CONTRACT_VERSION = 1.0.0`, 76 schemas / 180 refs / 35 fixtures; validate and openapi check pass.
 
 Not included: real implementations of T2 advanced domains (digital humans, devices, A2A, collaboration, channels, bots) — only degraded empty states; plugin signing uses shared-key HMAC and container isolation ships `process` only. Connector accounts are implemented in this version (see §5.4). See `docs/0.2.3/spec.md`.
 
@@ -309,8 +309,8 @@ Change flow: schema → fixture → `dsh-types` → `contracts/CHANGELOG.md`.
 | --- | --- |
 | `cargo fmt --all --check` | Passing |
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | Passing |
-| `cargo test --workspace --all-features` | 307 passed |
-| `node contracts/tools/validate.mjs` | 70 schemas / 159 refs / 32 fixtures, 0 warnings |
+| `cargo test --workspace --all-features` | 326 passed |
+| `node contracts/tools/validate.mjs` | 76 schemas / 180 refs / 35 fixtures, 0 warnings |
 | `node contracts/tools/generate-openapi.mjs --check` | Passing |
 
 ---

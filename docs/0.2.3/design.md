@@ -615,5 +615,5 @@ dsh-runtime
 ### 16.4 实现收口（2026-12-12）
 
 - 与 dsh-java 0.2.3 同日收口对齐：16.1 判定表与 16.2 设计维持不变，唯一采纳项 `environmentMode` 复核为零行为变化的纯元数据；不因 Java 侧的 fork / compaction / ToolDeclarationGuard / Notion·Linear Provider 实现而 reverse 判定（本仓无对应组件或能力面）。
-- 收口仅做门禁复核与文档口径统一：全量 307 tests / 0 failed、clippy `-D warnings`、fmt、契约 0 警告、openapi 无差异；`CHANGELOG.md` 与 `llms.txt` 的过期描述同步修正。
-- 不新增依赖、模块、端点、schema 必填字段或数据库表；产品版本 `0.2.3` / 契约 `1.0.0` 不变。
+- 收口仅做门禁复核与文档口径统一：全量 326 tests / 0 failed、clippy `-D warnings`、fmt、契约 0 警告、openapi 无差异；`CHANGELOG.md` 与 `llms.txt` 的过期描述同步修正。
+- alpha.4 判定范围本身不新增依赖、模块、端点、schema 必填字段或数据库表；同日 P19 连接器（§3.8）为独立进度项，其 `aes-gcm`/`base64` 例外不属 alpha.4 采纳范围。产品版本 `0.2.3` / 契约 `1.0.0` 不变。

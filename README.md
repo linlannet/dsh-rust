@@ -57,7 +57,7 @@ dsh-rust 用 Rust 复刻 DeepSeek Harness 的核心形态。0.2.3 交付：
 - **长期运行**：事件归档/清理、会话 JSONL 导出、只读审计视图；`sqlite`/`memory` 存储后端可切换。
 - **插件治理**：清单验签、权限与路径校验、宿主实例池、单插件热重载、插件事件进入会话事件流与桌面 SSE。
 - **原生能力保留**：ReAct 闭环、SQLite 持久化与续跑、事件回放、FakeModel 默认 + 任意 OpenAI 兼容渠道（运行时配置）、`echo`/`clock`/`read_file` 与插件宿主。
-- **契约冻结**：`CONTRACT_VERSION = 1.0.0`，70 schema / 159 refs / 32 fixtures，validate 与 openapi check 全绿。
+- **契约冻结**：`CONTRACT_VERSION = 1.0.0`，76 schema / 180 refs / 35 fixtures，validate 与 openapi check 全绿。
 
 本版本**不包含**：数字人、设备配对、A2A、协作、频道、bot 等 T2 高级域的真实实现（仅降级空态）；插件签名为共享密钥 HMAC，容器隔离仅交付 `process`。连接器账号已在本版真实实现（见 §5.4）。详见 `docs/0.2.3/spec.md`。
 
@@ -334,8 +334,8 @@ dsh-runtime --bind 127.0.0.1:0 --api-key <随机 key> --data-dir <appdata>
 | --- | --- | --- |
 | 格式 | `cargo fmt --all --check` | 通过 |
 | 静态检查 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | 通过 |
-| 测试 | `cargo test --workspace --all-features` | 307 passed |
-| 契约校验 | `node contracts/tools/validate.mjs` | 70 schema / 159 refs / 32 fixtures，0 警告 |
+| 测试 | `cargo test --workspace --all-features` | 326 passed |
+| 契约校验 | `node contracts/tools/validate.mjs` | 76 schema / 180 refs / 35 fixtures，0 警告 |
 | openapi 一致性 | `node contracts/tools/generate-openapi.mjs --check` | 通过 |
 
 CI 见 `.github/workflows/ci.yml`，与上表命令一致。
