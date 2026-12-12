@@ -51,9 +51,9 @@
   - fork inclusive seq / compaction handoff / session-store 原型名防护三项经判定不适用本仓形态，未移植；设计判定见 `docs/0.2.3/design.md` §十六
 
   **实现收口与文档归档（2026-12-12）**
-  - 与 dsh-java 0.2.3 收口节奏对齐：确认 alpha.4 采纳项（工具 `environmentMode` 元数据）已落地并保持零行为变化；三项不适用判定维持，不新增无对应组件的功能、依赖或数据库表
-  - 全量回归通过：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`（307 passed / 0 failed）、契约 `validate.mjs`（70 schema / 159 refs / 32 fixtures / 0 warnings）、`generate-openapi.mjs --check` 无差异
-  - 文档口径统一：`llms.txt` 契约统计由 65/149/28 修正为 70/159/32 并补充 `environmentMode`；产品版本 `0.2.3`、契约版本 `1.0.0` 均不变
+  - 与 dsh-java 0.2.3 收口节奏对齐：确认 alpha.4 采纳项（工具 `environmentMode` 元数据）已落地并保持零行为变化，fork / compaction handoff / session-store 原型名防护三项不适用判定维持；同日补齐 P19 连接器账号面（7 端点 + 5 Provider + AES-256-GCM 令牌缓存），连接器从 T2 降级面移出，与 dsh-java `dsh-connector-providers` 逐条对齐
+  - 全量回归通过：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`（326 passed / 0 failed）、契约 `validate.mjs`（76 schema / 180 refs / 35 fixtures / 0 warnings）、`generate-openapi.mjs --check` 无差异
+  - 文档口径统一：`llms.txt` 契约统计由 65/149/28 修正为 76/180/35 并补充 `environmentMode`；P19 新增 `aes-gcm`/`base64` 依赖例外登记于 `design.md` §3.8 / `spec.md` 非目标第 5 条 / `AGENTS.md`；产品版本 `0.2.3`、契约版本 `1.0.0` 均不变
 
 ## 版本号：0.2.2
 - 更新日期：2026-11-29

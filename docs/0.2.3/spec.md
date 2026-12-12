@@ -205,5 +205,5 @@ sidecar 与桌面兼容面的 rust 侧契约在本仓库交付；桌面侧需在
 ### 9.3 实现收口（2026-12-12）
 
 1. 9.1/9.2 全部满足并保持零行为变化；三项不适用判定（fork inclusive seq / compaction handoff / session-store 原型名防护）维持，不新增无对应组件的能力。
-2. 全量门禁复核通过：307 tests / 0 failed、契约 70 schema / 159 refs / 32 fixtures / 0 warnings、openapi `--check` 无差异。
+2. 全量门禁复核通过：326 tests / 0 failed、契约 76 schema / 180 refs / 35 fixtures / 0 warnings、openapi `--check` 无差异。
 3. 产品版本 `0.2.3`、契约版本 `1.0.0` 不变；本次为收口与文档口径统一，无新增 schema 字段或端点。

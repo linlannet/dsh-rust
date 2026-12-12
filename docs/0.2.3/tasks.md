@@ -219,7 +219,7 @@
 - [x] HTTP：`GET/POST /settings/models`、`POST /active`、`POST /discover`、`DELETE /{channelCode}`、`GET /runtime/models`
 - [x] 装配：`DSH_MODELS_FILE`（默认数据库同目录 `models.json`）、首启种子渠道、同一个 `Arc<ModelRuntime>` 注入 `AgentService` 与 `AppState`
 - [x] 文档：README/发布说明/开发说明/AGENTS 更新「启动环境仅决定种子渠道」与热切换语义
-- [x] 验收：`cargo test --workspace --all-features` 307 passed（含 alpha.4 增量）；契约 70 schema / 159 refs / 32 fixtures
+- [x] 验收：`cargo test --workspace --all-features` 326 passed（含 alpha.4 增量与 P19 连接器）；契约 76 schema / 180 refs / 35 fixtures
 
 ---
 
@@ -229,7 +229,7 @@
 | --- | --- | --- |
 | 1 | `cargo fmt --all --check` | 通过 |
 | 2 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | 通过 |
-| 3 | `cargo test --workspace --all-features` | 全绿，307 passed（0.2.3 收口 + alpha.4 增量） |
+| 3 | `cargo test --workspace --all-features` | 全绿，326 passed（0.2.3 收口 + alpha.4 增量 + P19 连接器） |
 | 4 | `node contracts/tools/validate.mjs` | 0 警告 |
 | 5 | `node contracts/tools/generate-openapi.mjs --check` | 无差异 |
 | 6 | 原生契约不回退 | 0.2.1/0.2.2 契约用例全绿 |
@@ -273,16 +273,17 @@ P4 依赖 P2 的信封与错误码；P5 的鉴权项与 P2 共享中间件；P9/
 - [x] 内置工具声明：`read_file` = bound；`ask_user_question`/`echo`/`clock` = independent；注册表注册与调用行为零变化
 - [x] 契约 `contracts/v1/common/tool.schema.json` 与 `enums.schema.json` 补可选属性与枚举；`CONTRACT_VERSION` 保持 1.0.0
 - [x] 单测：默认缺失、显式声明、小写序列化、未知值默认分支
-- [x] 门禁通过：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`（307 passed / 0 failed）、`node contracts/tools/validate.mjs`（0 警告）、`node contracts/tools/generate-openapi.mjs --check`（无差异）
+- [x] 门禁通过：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`（326 passed / 0 failed）、`node contracts/tools/validate.mjs`（0 警告）、`node contracts/tools/generate-openapi.mjs --check`（无差异）
 
 ## 11. 实现收口与文档核对（迭代四收口，2026-12-12）
 
 > 与 dsh-java 0.2.3 同日「实现收口与设计文件归档」对齐；本仓无设计文件归档项，收口聚焦复核与口径统一。
 
 - [x] 复核 alpha.4 唯一采纳项（`environmentMode` 元数据）零行为变化；三项不适用判定维持。
-- [x] 全量门禁复核：307 tests / 0 failed、clippy `-D warnings`、fmt、契约 validate 0 警告、openapi `--check` 无差异。
-- [x] 文档口径统一：`CHANGELOG.md` DeepSeek 单渠道联调结论、`llms.txt` 契约统计 70/159/32 与 `environmentMode` 说明、中英发布说明与开发说明收口记录。
-- [x] 版本不变：`0.2.3` / 契约 `1.0.0`；未新增第三方依赖或数据库表。
+- [x] 全量门禁复核：326 tests / 0 failed、clippy `-D warnings`、fmt、契约 validate 0 警告、openapi `--check` 无差异。
+- [x] 同日补齐 P19 连接器账号面（7 端点 / 5 Provider / AES-256-GCM 令牌缓存），连接器从 T2 降级面移出（见 P19）。
+- [x] 文档口径统一：`CHANGELOG.md` DeepSeek 单渠道联调结论、`llms.txt` 契约统计 76/180/35 与 `environmentMode` 说明、中英发布说明与开发说明收口记录。
+- [x] 版本不变：`0.2.3` / 契约 `1.0.0`；P19 的 `aes-gcm`/`base64` 为唯一依赖例外（仅 `dsh-infra`），无数据库表变更。
 
 ## P19 连接器账号（同步 dsh-java 0.2.3 `plugins/dsh-connector-providers`）
 

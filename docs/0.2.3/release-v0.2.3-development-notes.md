@@ -32,8 +32,8 @@
 | --- | --- |
 | `cargo fmt --all -- --check` | 通过 |
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | 通过 |
-| `cargo test --workspace --all-features` | **307 passed / 0 failed** |
-| `node contracts/tools/validate.mjs` | **70 schema / 159 refs / 32 fixtures / 0 warnings** |
+| `cargo test --workspace --all-features` | **326 passed / 0 failed** |
+| `node contracts/tools/validate.mjs` | **76 schema / 180 refs / 35 fixtures / 0 warnings** |
 | `node contracts/tools/generate-openapi.mjs --check` | 无差异 |
 | `sidecar-smoke`（Unix） | spawn → ready → `/health` 401/200 → SIGTERM → exit 0；启用 MockHost 时宿主子进程同期回收 |
 | 桌面 GUI 冒烟（ManagedRust） | dev 构建拉起 → 对话 → 审批挂起/恢复 → `done` → 优雅退出，无孤儿进程（证据：`dsh-desktop/tests/evidence/gui-managed-rust-smoke.json`） |
@@ -85,16 +85,17 @@
 
 - 判定：上游四项中只采纳工具 `environmentMode` 元数据；fork inclusive seq、compaction handoff、session-store 原型名防护在本仓无对应组件，未移植（详见 design §十六）。
 - 实施：`ToolDescriptor` 增加可选 `environment_mode`（serde 小写 bound/explicit/independent，缺省 None 等价 independent）；内置 `read_file`=bound，`clock`/`echo`/`ask_user_question`=independent；插件工具默认缺失。契约 schema 同步新增可选属性，`CONTRACT_VERSION` 保持 1.0.0。
-- 验证：`cargo fmt --all --check` 与 `cargo clippy --workspace --all-targets --all-features -- -D warnings` 通过；`cargo test --workspace --all-features` 307 passed / 0 failed；`node contracts/tools/validate.mjs` 0 警告、`node contracts/tools/generate-openapi.mjs --check` 无差异。
+- 验证：`cargo fmt --all --check` 与 `cargo clippy --workspace --all-targets --all-features -- -D warnings` 通过；`cargo test --workspace --all-features` 326 passed / 0 failed；`node contracts/tools/validate.mjs` 0 警告、`node contracts/tools/generate-openapi.mjs --check` 无差异。
 
 ## 六、实现收口与文档核对（2026-12-12）
 
 > 与 dsh-java 0.2.3 同日「实现收口与设计文件归档」对齐；本仓为 sidecar 形态，无设计文件归档动作，收口聚焦采纳项复核与文档口径统一。
 
 - **采纳项复核**：alpha.4 唯一采纳项（工具 `environmentMode` 元数据）已落地并保持零行为变化，内置工具声明与插件工具缺省语义符合 design §十六；fork inclusive seq、compaction handoff、session-store 原型名防护三项维持「不适用/不移植」判定，不新增无对应组件的功能。
-- **门禁复核**：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`（307 passed / 0 failed）、`node contracts/tools/validate.mjs`（70 schema / 159 refs / 32 fixtures / 0 warnings）、`node contracts/tools/generate-openapi.mjs --check`（无差异）全部通过。
-- **文档口径统一**：`CHANGELOG.md` 的 DeepSeek 限制描述对齐「单渠道已端到端联调」结论；`llms.txt` 契约统计由 65/149/28 修正为 70/159/32，并补记 `environmentMode` 元数据；中英发布说明与开发说明同步收口。
-- **版本不变**：产品版本 `0.2.3`、契约版本 `1.0.0`、发布日期与三仓协同口径均不变；未新增第三方依赖、Maven 模块或数据库表。
+- **门禁复核**：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`（326 passed / 0 failed）、`node contracts/tools/validate.mjs`（76 schema / 180 refs / 35 fixtures / 0 warnings）、`node contracts/tools/generate-openapi.mjs --check`（无差异）全部通过。
+- **同日进度补齐**：P19 连接器账号面（7 端点 + 5 Provider + AES-256-GCM 令牌缓存）落地并与 dsh-java `dsh-connector-providers` 逐条对齐，连接器从 T2 降级面移出；详见 §七。
+- **文档口径统一**：`CHANGELOG.md` 的 DeepSeek 限制描述对齐「单渠道已端到端联调」结论；`llms.txt` 契约统计由 65/149/28 修正为 76/180/35，并补记 `environmentMode` 元数据；中英发布说明与开发说明同步收口。
+- **版本不变**：产品版本 `0.2.3`、契约版本 `1.0.0`、发布日期与三仓协同口径均不变；P19 新增 `aes-gcm`/`base64` 为「不新增依赖」的唯一例外（仅 `dsh-infra`，登记于 design §3.8 / spec 非目标 5 / AGENTS），无数据库表变更。
 
 ## 七、连接器账号同步（dsh-java 0.2.3 `plugins/dsh-connector-providers`，2026-12-12）
 

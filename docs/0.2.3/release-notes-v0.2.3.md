@@ -117,7 +117,7 @@
 
 - `CONTRACT_VERSION`、`contracts/VERSION`、`fixtures/index.json` 与 OpenAPI `info.version` 统一为 `1.0.0`。
 - 既有 `contracts/v1` schema/字段不变，新增能力只做增量；原生端点双轨并存。
-- 契约统计：**70 schema / 159 refs / 32 fixtures / 0 warnings**。
+- 契约统计：**76 schema / 180 refs / 35 fixtures / 0 warnings**。
 
 ### 2.10 新增配置
 
@@ -242,6 +242,6 @@
 
 ## 八、实现收口（2026-12-12）
 
-- 与 dsh-java 0.2.3 收口节奏对齐：alpha.4 采纳项（`environmentMode` 元数据）已完成复核，三项不适用判定维持；未新增依赖、模块或数据库表。
-- 全量门禁复核通过：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`（307 passed / 0 failed）、契约 validate（70 schema / 159 refs / 32 fixtures / 0 warnings）、openapi `--check` 无差异。
+- 与 dsh-java 0.2.3 收口节奏对齐：alpha.4 采纳项（`environmentMode` 元数据）已完成复核，三项不适用判定维持；同日补齐 P19 连接器账号面（7 端点 / 5 Provider / AES-256-GCM 令牌缓存），连接器从 T2 降级面移出。
+- 全量门禁复核通过：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`（326 passed / 0 failed）、契约 validate（76 schema / 180 refs / 35 fixtures / 0 warnings）、openapi `--check` 无差异。
 - 产品版本 `0.2.3` 与契约版本 `1.0.0` 不变；`llms.txt` 与 `CHANGELOG.md` 的过期口径已同步修正。
