@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.connector-accounts.response",
+  "title": "DesktopConnectorAccountsEnvelope",
+  "description": "GET /api/harness/connectors/accounts 响应：统一信封包裹已注册 Provider 的账号状态数组（按 connectorId 升序）。",
+  "allOf": [
+    { "$ref": "envelope.schema.json" },
+    {
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": { "$ref": "connector-account-status.schema.json" }
+        }
+      }
+    }
+  ]
+}

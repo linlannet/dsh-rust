@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.connector-assessment",
+  "title": "DesktopConnectorAssessment",
+  "description": "GET /api/harness/connectors/assessments 列表项：连接器评估、品牌图标与多语言功能预览。",
+  "type": "object",
+  "required": [
+    "connectorId",
+    "displayName",
+    "upstreamForm",
+    "javaStrategy",
+    "decision",
+    "alternative",
+    "brandIcon",
+    "localizedNames",
+    "featurePreviews"
+  ],
+  "properties": {
+    "connectorId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+    "displayName": { "type": "string", "minLength": 1 },
+    "upstreamForm": { "type": "string" },
+    "javaStrategy": { "type": "string" },
+    "decision": { "type": "string", "enum": ["接入", "不接入", "替代实现"] },
+    "alternative": { "type": "string" },
+    "brandIcon": { "type": "string", "minLength": 1 },
+    "localizedNames": {
+      "type": "object",
+      "required": ["zh-CN", "en-US"],
+      "additionalProperties": { "type": "string" }
+    },
+    "featurePreviews": {
+      "type": "object",
+      "required": ["zh-CN", "en-US"],
+      "additionalProperties": { "type": "array", "items": { "type": "string" } }
+    }
+  },
+  "additionalProperties": false
+}

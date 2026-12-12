@@ -50,6 +50,22 @@ pub mod routes {
     pub const RUNTIME_MODELS: &str = "/api/harness/runtime/models";
     /// 桌面端：渠道预设（本版空态）。
     pub const CHANNELS_PRESETS: &str = "/api/harness/channels/presets";
+    /// 桌面端：连接器评估目录。
+    pub const CONNECTOR_ASSESSMENTS: &str = "/api/harness/connectors/assessments";
+    /// 桌面端：连接器账号状态列表。
+    pub const CONNECTOR_ACCOUNTS: &str = "/api/harness/connectors/accounts";
+    /// 桌面端：单连接器账号状态。
+    pub const CONNECTOR_ACCOUNT: &str = "/api/harness/connectors/accounts/{connector_id}";
+    /// 桌面端：发起连接或再次授权。
+    pub const CONNECTOR_CONNECT: &str = "/api/harness/connectors/accounts/{connector_id}/connect";
+    /// 桌面端：OAuth 回调（免鉴权，一次性 code/state）。
+    pub const CONNECTOR_OAUTH_CALLBACK: &str =
+        "/api/harness/connectors/accounts/{connector_id}/oauth/callback";
+    /// 桌面端：断开连接并清理本地令牌缓存。
+    pub const CONNECTOR_DISCONNECT: &str =
+        "/api/harness/connectors/accounts/{connector_id}/disconnect";
+    /// 桌面端：显式刷新令牌。
+    pub const CONNECTOR_REFRESH: &str = "/api/harness/connectors/accounts/{connector_id}/refresh";
     /// 桌面端：待审批列表。
     pub const APPROVALS_PENDING: &str = "/api/harness/approvals/runtime/pending";
     /// 桌面端：审批决策（桌面实际调用路径）。

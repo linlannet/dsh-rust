@@ -1,6 +1,6 @@
 # dsh-rust v0.2.3 发布说明（P17 收口）
 
-> 状态：**P1–P18 已完成（桌面 Managed 拉起已协同合入，GUI 冒烟通过），待打 tag 发布**｜发布日期：待与 `dsh-desktop` 协同发布｜上一版本：v0.2.2
+> 状态：**P1–P19 已完成（桌面 Managed 拉起已协同合入，GUI 冒烟通过；P19 补连接器账号），待打 tag 发布**｜发布日期：待与 `dsh-desktop` 协同发布｜上一版本：v0.2.2
 >
 > 契约版本：`1.0.0`（P16 冻结）｜产品版本：`0.2.3`
 >
@@ -17,6 +17,7 @@
 7. **长期运行能力**：事件按时间归档/清理、会话 JSONL 导出与只读审计视图；`sqlite`/`memory` 存储后端可切换。
 8. **插件治理**：清单验签、权限与路径校验、宿主实例池、单插件热重载、插件生命周期与调用事件进入会话事件流与桌面 SSE。
 9. **运行时模型设置**：渠道泛化为任意 OpenAI 兼容服务，桌面「设置 → 模型」可新增/编辑/启用/删除渠道并同步上游模型列表；配置原子落盘 `models.json`（Unix 0600）重启保留，激活后下一步即生效，无需修改启动环境或重启服务。
+10. **连接器账号**：同步 dsh-java 0.2.3 `dsh-connector-providers`，补齐 `/api/harness/connectors/**` 与 5 个渠道 Provider（飞书/企业微信/钉钉服务端取号，Notion/Linear OAuth2），令牌 AES-256-GCM 密文缓存；`DSH_AGENT_RUNTIME=rust` 时桌面「扩展 → 连接器」不再空白。
 
 ## 二、新增能力
 
@@ -75,7 +76,7 @@
 - 监听成功后 stdout 输出单行 JSON ready，日志走 stderr。
 - SIGTERM 优雅关闭；配置/绑定错误 `exit 1`，正常关闭 `exit 0`。
 - 提供 Unix `sidecar-smoke`：spawn → ready → 鉴权 401/200 → SIGTERM → exit 0，无孤儿进程。
-- 桌面 0.2.3 协同：Managed 默认仍为 Java JAR（连接器 / EMIS / Bot / 数字人由 dsh-java 提供），`DSH_AGENT_RUNTIME=rust` / `DSH_RUST_BIN` 显式启用本 sidecar，Java 不可用时自动回退 Rust；发布包随 `resources/agent/dsh-runtime` 一起打包。
+- 桌面 0.2.3 协同：Managed 默认仍为 Java JAR（EMIS / Bot / 数字人由 dsh-java 提供；连接器两端均已实现，见 §2.11），`DSH_AGENT_RUNTIME=rust` / `DSH_RUST_BIN` 显式启用本 sidecar，Java 不可用时自动回退 Rust；发布包随 `resources/agent/dsh-runtime` 一起打包。
 
 ### 2.5 鉴权与多租户
 
@@ -139,6 +140,31 @@
 | `DSH_PLUGIN_ENFORCE_PERMISSIONS` | `0` | 是否强制插件权限声明 |
 | `DSH_PLUGIN_HOST_INSTANCES` | `1` | 宿主实例数（至少 1） |
 | `DSH_PLUGIN_CONTAINER_MODE` | `process` | `none｜process`（`docker` 未实现） |
+| `DSH_CONNECTOR_TOKEN_KEY` | 空（随机） | 连接器令牌缓存密钥（Base64 32 字节）；缺省生成随机会话密钥 |
+| `DSH_FEISHU_APP_ID` / `DSH_FEISHU_APP_SECRET` | 空 | 飞书连接器凭据 |
+| `DSH_WECOM_CORP_ID` / `DSH_WECOM_CORP_SECRET` | 空 | 企业微信连接器凭据 |
+| `DSH_DINGTALK_APP_KEY` / `DSH_DINGTALK_APP_SECRET` | 空 | 钉钉连接器凭据 |
+| `DSH_NOTION_CLIENT_ID` / `DSH_NOTION_CLIENT_SECRET` | 空 | Notion OAuth2；未配置则不注册该连接器 |
+| `DSH_LINEAR_CLIENT_ID` / `DSH_LINEAR_CLIENT_SECRET` | 空 | Linear OAuth2；未配置则不注册该连接器 |
+| `DSH_NOTION_REDIRECT_URI` / `DSH_LINEAR_REDIRECT_URI` | `http://localhost:8090/api/harness/connectors/accounts/{id}/oauth/callback` | OAuth 回调地址（Rust 默认 8090，Java 默认 8080） |
+
+### 2.11 连接器账号（同步 dsh-java 0.2.3）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/harness/connectors/assessments` | 评估目录（7 条，feishu/wecom/dingtalk/notion/linear/tencent-docs/tencent-meeting，与 Java 同序） |
+| GET | `/api/harness/connectors/accounts` | 账号状态列表（按 `connectorId` 升序，读取时被动刷新） |
+| GET | `/api/harness/connectors/accounts/{connectorId}` | 单账号状态；未注册 → `A0400` |
+| POST | `/api/harness/connectors/accounts/{connectorId}/connect` | 发起连接/再次授权 |
+| GET | `/api/harness/connectors/accounts/{connectorId}/oauth/callback` | OAuth 回调（免鉴权） |
+| POST | `/api/harness/connectors/accounts/{connectorId}/disconnect` | 断开并清理本地密文缓存 |
+| POST | `/api/harness/connectors/accounts/{connectorId}/refresh` | 显式刷新 |
+
+- 状态机：一次性 `state`（TTL 600s，恒定时间比较）、读取时被动刷新过期授予、本地优先登出；错误折叠为 `{code,message,retryable}` 诊断，不透传第三方原始响应体。
+- 令牌：AES-256-GCM，密文 `Base64URL(nonce||ciphertext)` 存进程内 Map，AAD 绑定 `connectorId`；响应与日志均不出现令牌。
+- 注册策略：飞书/企业微信/钉钉始终注册（缺凭据返回 `*_CREDENTIALS_REQUIRED`），Notion/Linear 仅在配置客户端凭据时注册。
+- **回调端口与 dsh-java 不同**：Java 版默认回调 `http://localhost:8080/api/harness/connectors/accounts/{id}/oauth/callback`（Java 服务端口），Rust sidecar 默认监听 8090，内建默认回调为 `http://localhost:8090/...`。在 Notion / Linear 控制台登记回调、在两个运行时之间切换或修改 `--bind` 时，必须用 `DSH_NOTION_REDIRECT_URI` / `DSH_LINEAR_REDIRECT_URI` 覆盖为实际监听端口，否则浏览器会重定向到未监听端口、授权码无法换取令牌。
+- 该面已从 T2 降级移出；未装配连接器时返回 `A0503`。
 
 ## 三、P17 收口专项
 
@@ -174,8 +200,8 @@
 | --- | --- |
 | `cargo fmt --all -- --check` | 通过 |
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | 通过 |
-| `cargo test --workspace --all-features` | **306 passed / 0 failed** |
-| `node contracts/tools/validate.mjs` | **70 schema / 159 refs / 32 fixtures / 0 warnings** |
+| `cargo test --workspace --all-features` | **326 passed / 0 failed** |
+| `node contracts/tools/validate.mjs` | **76 schema / 180 refs / 35 fixtures / 0 warnings** |
 | `node contracts/tools/generate-openapi.mjs --check` | 无差异 |
 | `sidecar-smoke`（Unix） | spawn → ready → 鉴权 401/200 → SIGTERM → exit 0；启用 MockHost 时宿主子进程同期回收 |
 | 桌面 GUI 冒烟（ManagedRust） | dev 构建拉起 → 对话 → 审批挂起/恢复 → `done` → 优雅退出，无孤儿进程 |
@@ -205,4 +231,17 @@
 - 插件签名使用共享密钥 HMAC-SHA256（本版不新增依赖），非公钥信任链；如需分发信任体系需另行替换。
 - 容器隔离仅交付 `process`，`docker` 等运行时仅预留接口。
 - T2 高级域（数字人、设备、A2A、协作、频道、bot 等）为降级空态，不是真实实现。
+- 连接器 OAuth 回调默认端口与 Java 不同：Rust sidecar 为 8090、Java 为 8080；跨运行时切换或改 `--bind` 时须覆盖 `DSH_{NOTION,LINEAR}_REDIRECT_URI`。
 - 多租户为同库行级隔离，SQLite 仍为单进程单文件，不支持跨机共享存储。
+
+## 七、参考源 alpha.4 同步（2026-12-11）
+
+- 工具描述新增可选 `environmentMode`（`bound`/`explicit`/`independent`，缺省 independent），内置 `read_file` 为 bound，其余内置工具为 independent；纯元数据，不改变工具调用或审批行为。
+- 契约版本保持 1.0.0，旧载荷与回放兼容；fork、compaction handoff 与 session-store 原型名防护经判定不适用于本 sidecar 形态，未移植。
+- 验证命令与结论见 `release-v0.2.3-development-notes.md` §五。
+
+## 八、实现收口（2026-12-12）
+
+- 与 dsh-java 0.2.3 收口节奏对齐：alpha.4 采纳项（`environmentMode` 元数据）已完成复核，三项不适用判定维持；未新增依赖、模块或数据库表。
+- 全量门禁复核通过：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`（307 passed / 0 failed）、契约 validate（70 schema / 159 refs / 32 fixtures / 0 warnings）、openapi `--check` 无差异。
+- 产品版本 `0.2.3` 与契约版本 `1.0.0` 不变；`llms.txt` 与 `CHANGELOG.md` 的过期口径已同步修正。

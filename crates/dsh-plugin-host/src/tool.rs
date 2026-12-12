@@ -61,6 +61,7 @@ impl PluginTool {
                 description,
                 input_schema,
                 output_schema,
+                environment_mode: None,
             },
             timeout,
             semaphore,

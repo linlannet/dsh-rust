@@ -6,6 +6,11 @@
 
 ### Added
 
+- 新增连接器账号契约：`v1/http/desktop/connector-diagnostic.schema.json`、`connector-account-status.schema.json`、`connector-assessment.schema.json` 与 `connector-account.response.schema.json`、`connector-accounts.response.schema.json`、`connector-assessments.response.schema.json`（状态枚举 `DISCONNECTED/AUTHORIZATION_REQUIRED/CONNECTED/EXPIRED/ERROR`，不含任何令牌字段）。
+- 新增连接器端点：`GET /api/harness/connectors/assessments`、`GET /api/harness/connectors/accounts`、`GET /api/harness/connectors/accounts/{connectorId}`、`POST .../connect`、`GET .../oauth/callback`（免鉴权）、`POST .../disconnect`、`POST .../refresh`；`v1/openapi.yaml` 同步再生成。
+- 新增 3 组 fixtures：评估目录（`http/desktop/017-connector-assessments`）、账号状态（`018-connector-accounts`）、发起连接（`019-connector-connect`）。
+- 连接器从 `/api/harness` 降级面移出：命中显式路由，不再返回 `X-DSH-Degraded`。
+
 - 新增 `v1/http/desktop/model-save.request.schema.json`、`model-active.request.schema.json`、`model-discover.request.schema.json`、`model-setting.response.schema.json`、`model-discovery.response.schema.json`：模型设置运行时写操作（保存/激活/删除/上游发现）。
 - 新增 4 组 fixtures：模型保存（`http/desktop/013-model-save`）、激活（`014-model-active`）、上游发现（`015-model-discover`）、运行时可用模型（`016-runtime-models`）。
 

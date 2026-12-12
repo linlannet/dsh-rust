@@ -9,6 +9,7 @@
 
 pub mod api_keys;
 pub mod approval;
+pub mod connector;
 pub mod desktop;
 pub mod dto;
 pub mod plugin;

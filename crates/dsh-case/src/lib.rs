@@ -4,12 +4,14 @@
 
 mod blocking;
 
+pub mod connector;
 pub mod event_sink;
 pub mod model;
 pub mod policy;
 pub mod run_registry;
 pub mod runner;
 
+pub use connector::ConnectorAccounts;
 pub use dsh_domain::ToolRegistry;
 pub use event_sink::{CollectSink, EventSink};
 pub use model::{ModelRuntime, SaveModelInput};

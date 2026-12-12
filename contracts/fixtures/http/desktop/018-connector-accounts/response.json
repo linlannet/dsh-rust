@@ -1,0 +1,37 @@
+{
+  "code": "00000",
+  "info": "ok",
+  "data": [
+    {
+      "connectorId": "dingtalk",
+      "state": "DISCONNECTED",
+      "connected": false,
+      "authorizationUrl": null,
+      "expiresAt": null,
+      "updatedAt": "2026-12-12T00:00:00Z",
+      "diagnostic": null
+    },
+    {
+      "connectorId": "feishu",
+      "state": "ERROR",
+      "connected": false,
+      "authorizationUrl": null,
+      "expiresAt": null,
+      "updatedAt": "2026-12-12T00:00:00Z",
+      "diagnostic": {
+        "code": "FEISHU_CREDENTIALS_REQUIRED",
+        "message": "飞书 appId/appSecret 未配置，无法连接",
+        "retryable": false
+      }
+    },
+    {
+      "connectorId": "notion",
+      "state": "AUTHORIZATION_REQUIRED",
+      "connected": false,
+      "authorizationUrl": "https://api.notion.com/v1/oauth/authorize?client_id=abc&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A8090%2Fapi%2Fharness%2Fconnectors%2Faccounts%2Fnotion%2Foauth%2Fcallback&state=state-token",
+      "expiresAt": null,
+      "updatedAt": "2026-12-12T00:00:00Z",
+      "diagnostic": null
+    }
+  ]
+}

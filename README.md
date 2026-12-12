@@ -59,7 +59,7 @@ dsh-rust 用 Rust 复刻 DeepSeek Harness 的核心形态。0.2.3 交付：
 - **原生能力保留**：ReAct 闭环、SQLite 持久化与续跑、事件回放、FakeModel 默认 + 任意 OpenAI 兼容渠道（运行时配置）、`echo`/`clock`/`read_file` 与插件宿主。
 - **契约冻结**：`CONTRACT_VERSION = 1.0.0`，70 schema / 159 refs / 32 fixtures，validate 与 openapi check 全绿。
 
-本版本**不包含**：数字人、设备配对、连接器、A2A、协作、频道、bot 等 T2 高级域的真实实现（仅降级空态）；插件签名为共享密钥 HMAC，容器隔离仅交付 `process`。详见 `docs/0.2.3/spec.md`。
+本版本**不包含**：数字人、设备配对、A2A、协作、频道、bot 等 T2 高级域的真实实现（仅降级空态）；插件签名为共享密钥 HMAC，容器隔离仅交付 `process`。连接器账号已在本版真实实现（见 §5.4）。详见 `docs/0.2.3/spec.md`。
 
 ---
 
@@ -152,6 +152,15 @@ curl -s 'http://127.0.0.1:8090/api/sessions/sess-xxx/events?afterSeq=0&limit=200
 | `DSH_PLUGIN_ENFORCE_PERMISSIONS` | `0` | 是否强制插件权限声明 |
 | `DSH_PLUGIN_HOST_INSTANCES` | `1` | 宿主实例数（至少 1） |
 | `DSH_PLUGIN_CONTAINER_MODE` | `process` | `none` / `process`（`docker` 未实现） |
+| `DSH_CONNECTOR_TOKEN_KEY` | 空（随机） | 连接器令牌缓存密钥（Base64 32 字节）；缺省生成随机会话密钥，重启即失效 |
+| `DSH_FEISHU_APP_ID` / `DSH_FEISHU_APP_SECRET` | 空 | 飞书连接器凭据；缺失时连接返回 `FEISHU_CREDENTIALS_REQUIRED` |
+| `DSH_WECOM_CORP_ID` / `DSH_WECOM_CORP_SECRET` | 空 | 企业微信连接器凭据 |
+| `DSH_DINGTALK_APP_KEY` / `DSH_DINGTALK_APP_SECRET` | 空 | 钉钉连接器凭据 |
+| `DSH_NOTION_CLIENT_ID` / `DSH_NOTION_CLIENT_SECRET` | 空 | Notion OAuth2；未配置时该连接器不注册 |
+| `DSH_LINEAR_CLIENT_ID` / `DSH_LINEAR_CLIENT_SECRET` | 空 | Linear OAuth2；未配置时该连接器不注册 |
+| `DSH_NOTION_REDIRECT_URI` / `DSH_LINEAR_REDIRECT_URI` | `http://localhost:8090/api/harness/connectors/accounts/{id}/oauth/callback` | OAuth 回调地址；默认端口随 Rust sidecar（8090），端口变化必须同步覆盖 |
+
+> **连接器回调端口差异（与 dsh-java 不同）**：Java 版连接器的默认回调是 `http://localhost:8080/api/harness/connectors/accounts/{id}/oauth/callback`（Java 服务端口），Rust sidecar 默认监听 **8090**，因此内建默认回调为 `http://localhost:8090/...`。在 Notion / Linear 控制台登记回调地址、在两个运行时之间切换、或修改 `--bind` 端口时，必须把 `DSH_NOTION_REDIRECT_URI` / `DSH_LINEAR_REDIRECT_URI` 改成与实际监听端口一致的地址，否则浏览器会被重定向到未监听的端口，回调无法换到令牌。
 
 启用 DeepSeek（启动环境只决定首个渠道，之后可在桌面「设置 → 模型」运行时增删改，无需重启）：
 
@@ -273,18 +282,19 @@ dsh-runtime --bind 127.0.0.1:0 --api-key <随机 key> --data-dir <appdata>
 - 桌面读取 ready 行获取端口，并在后续请求注入 `X-API-Key`。
 - 关闭时先发 SIGTERM，进程在 10s 内退出（exit 0），插件宿主子进程随之退出。
 
-> **桌面 0.2.3 运行时选择**：External 仍优先；Managed 默认拉起内嵌 Java JAR（连接器 / EMIS / Bot / 数字人等能力由 dsh-java 实现），设置 `DSH_AGENT_RUNTIME=rust` 或 `DSH_RUST_BIN` 才切换到本 sidecar；Java 运行时 / JAR 缺失时桌面会自动回退 Rust。Rust sidecar 的模型可在桌面「设置 → 模型」运行时保存、激活或删除，启动环境（`DSH_MODEL` / `DEEPSEEK_API_KEY`）仅决定首个种子渠道，配置落盘 `DSH_MODELS_FILE`。
+> **桌面 0.2.3 运行时选择**：External 仍优先；Managed 默认拉起内嵌 Java JAR（EMIS / Bot / 数字人等能力由 dsh-java 实现；连接器两端均已实现，Rust 侧见 §5.4），设置 `DSH_AGENT_RUNTIME=rust` 或 `DSH_RUST_BIN` 才切换到本 sidecar；Java 运行时 / JAR 缺失时桌面会自动回退 Rust。Rust sidecar 的模型可在桌面「设置 → 模型」运行时保存、激活或删除，启动环境（`DSH_MODEL` / `DEEPSEEK_API_KEY`）仅决定首个种子渠道，配置落盘 `DSH_MODELS_FILE`。
 
 ### 5.3 鉴权
 
-- 配置 `DSH_API_KEY` 后，除 `GET /health` 与 `GET /api/harness/config/effective` 外的端点需要 `X-API-Key` 或 `Authorization: Bearer`。
+- 配置 `DSH_API_KEY` 后，除 `GET /health`、`GET /api/harness/config/effective` 与连接器 OAuth 回调（`GET /api/harness/connectors/accounts/{id}/oauth/callback`）外的端点需要 `X-API-Key` 或 `Authorization: Bearer`。
 - 未配置时不校验，External 模式开箱即用。
 - 管理端点（策略、API Key、插件管理）需 `DSH_PLUGIN_ADMIN_TOKEN` 或回环访问。
 
 ### 5.4 能力边界
 
 - T0/T1：会话、消息、流式、取消、插件页、工作区、模型设置读写、审批/提问运行时面均已实现。
-- T2：数字人、设备、连接器、A2A、协作、频道、bot 等返回空态并带 `X-DSH-Degraded: 1`；`DSH_COMPAT_STRICT=1` 时改为 404。
+- 连接器账号：`/api/harness/connectors/**` 评估目录、账号状态、连接/回调/刷新/断开；飞书/企业微信/钉钉为服务端取号，Notion/Linear 为 OAuth2；令牌 AES-256-GCM 密文缓存，响应永不包含令牌。OAuth 回调默认端口 Rust 为 **8090**、Java 为 8080，切换运行时或改 `--bind` 时须覆盖 `DSH_{NOTION,LINEAR}_REDIRECT_URI`。
+- T2：数字人、设备、A2A、协作、频道、bot 等返回空态并带 `X-DSH-Degraded: 1`；`DSH_COMPAT_STRICT=1` 时改为 404。
 - 桌面审批/提问 UI 与 Managed（Java/Rust）拉起逻辑已随 `dsh-desktop` 0.2.3 同版本交付。
 
 ---
@@ -324,7 +334,7 @@ dsh-runtime --bind 127.0.0.1:0 --api-key <随机 key> --data-dir <appdata>
 | --- | --- | --- |
 | 格式 | `cargo fmt --all --check` | 通过 |
 | 静态检查 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | 通过 |
-| 测试 | `cargo test --workspace --all-features` | 306 passed |
+| 测试 | `cargo test --workspace --all-features` | 307 passed |
 | 契约校验 | `node contracts/tools/validate.mjs` | 70 schema / 159 refs / 32 fixtures，0 警告 |
 | openapi 一致性 | `node contracts/tools/generate-openapi.mjs --check` | 通过 |
 

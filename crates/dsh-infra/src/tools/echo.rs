@@ -1,7 +1,7 @@
 //! 回显工具。
 
 use dsh_domain::Tool;
-use dsh_types::{Error, ErrorCode, JsonSchema, JsonValue, ToolDescriptor};
+use dsh_types::{Error, ErrorCode, JsonSchema, JsonValue, ToolDescriptor, ToolEnvironmentMode};
 
 /// 原样返回输入文本。
 #[derive(Debug, Default)]
@@ -20,6 +20,7 @@ impl Tool for EchoTool {
             }))
             .expect("valid object schema"),
         )
+        .with_environment_mode(ToolEnvironmentMode::Independent)
     }
 
     fn call(&self, arguments: JsonValue) -> Result<JsonValue, Error> {

@@ -667,7 +667,6 @@ async fn t2_fallback_paths_return_empty_and_marker() {
         "/api/harness/bots",
         "/api/harness/digital-humans",
         "/api/harness/devices",
-        "/api/harness/connectors",
         "/api/harness/collaboration",
     ] {
         let (status, headers, json) = send(app.clone(), "GET", uri, None).await;

@@ -490,10 +490,20 @@ impl<S: Send + Sync> FromRequestParts<S> for Tenant {
     }
 }
 
-/// 免鉴权白名单：`GET /health` 与 `GET /api/harness/config/effective`。
+/// 免鉴权白名单：`GET /health`、`GET /api/harness/config/effective` 与连接器 OAuth 回调。
+///
+/// 回调由浏览器直接打开（跨重定向不可附带 API Key），安全性由一次性 `code`
+/// 与服务端 10 分钟有效的 `state` 校验保证（见 `ConnectorAccountService`）。
 fn is_exempt(method: &axum::http::Method, path: &str) -> bool {
-    method == axum::http::Method::GET
-        && (path == routes::HEALTH || path == routes::CONFIG_EFFECTIVE)
+    if method != axum::http::Method::GET {
+        return false;
+    }
+    path == routes::HEALTH || path == routes::CONFIG_EFFECTIVE || is_connector_callback(path)
+}
+
+/// 是否为 `/api/harness/connectors/accounts/{id}/oauth/callback`。
+fn is_connector_callback(path: &str) -> bool {
+    path.starts_with("/api/harness/connectors/accounts/") && path.ends_with("/oauth/callback")
 }
 
 /// 从请求头提取可选租户：`X-Tenant-Id`（仅未启用鉴权的 External 场景生效）。

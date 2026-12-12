@@ -2,6 +2,7 @@
 //!
 //! 只依赖 `dsh-types`，不依赖 Web 框架、数据库驱动或具体模型 SDK。
 
+pub mod connector;
 pub mod hook;
 pub mod model;
 pub mod model_channel;
@@ -12,6 +13,10 @@ pub mod session;
 pub mod tool;
 pub mod tool_registry;
 
+pub use connector::{
+    ConnectorAccountError, ConnectorAccountPort, ConnectorAccountRegistry, ConnectorAccountService,
+    ConnectorConnection, ConnectorTokenCache, ConnectorTokenGrant, validate_connector_id,
+};
 pub use hook::{HookDecision, HookOutcome, ToolHook};
 pub use model::{BoxFuture, ChatMessage, ModelPort, ModelRequest, ModelStep, Role};
 pub use model_channel::{

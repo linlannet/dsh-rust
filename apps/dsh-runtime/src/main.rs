@@ -10,9 +10,12 @@ use std::time::Duration;
 
 use config::{Config, ModelChoice};
 use dsh_case::{
-    AgentService, ModelRuntime, RunRegistry, RunnerConfig, ToolPolicyRuntime, ToolRegistry,
+    AgentService, ConnectorAccounts, ModelRuntime, RunRegistry, RunnerConfig, ToolPolicyRuntime,
+    ToolRegistry,
 };
-use dsh_domain::{ModelChannel, ModelFactory, ModelPort, ModelStore, Tool};
+use dsh_domain::{
+    ConnectorAccountService, ModelChannel, ModelFactory, ModelPort, ModelStore, Tool,
+};
 use dsh_http::{AppState, AuthConfig};
 use dsh_infra::{
     AskUserQuestionTool, ClockTool, FakeScript, HttpModelDiscovery, JsonModelStore,
@@ -123,6 +126,15 @@ async fn run(overrides: cli::Overrides) -> Result<(), String> {
     // 插件宿主（可选）：启动失败只告警，服务继续以内置工具运行。
     let plugins = start_plugin_host(&config, Arc::clone(&tools)).await;
 
+    // 连接器账号：注册表 + AES-256-GCM 令牌缓存（与 dsh-java 0.2.3 对齐）。
+    let (connector_registry, connector_cache) =
+        dsh_infra::build_connector_accounts(&config.connectors)
+            .map_err(|error| format!("初始化连接器失败：{error}"))?;
+    let connector_count = connector_registry.len();
+    let connectors = Arc::new(ConnectorAccounts::new(Arc::new(
+        ConnectorAccountService::new(connector_registry, connector_cache),
+    )));
+
     let runs = Arc::new(RunRegistry::default());
     let policy = Arc::new(ToolPolicyRuntime::new(
         config.tool_policy.clone().unwrap_or_default(),
@@ -166,7 +178,8 @@ async fn run(overrides: cli::Overrides) -> Result<(), String> {
         .with_compat_strict(config.compat_strict)
         .with_workspace_root(config.workspace_root.clone())
         .with_tool_policy(Arc::clone(&policy))
-        .with_models(Arc::clone(&models), discovery);
+        .with_models(Arc::clone(&models), discovery)
+        .with_connectors(Arc::clone(&connectors));
     if let Some((host, _)) = &plugins {
         state = state.with_plugins(Arc::clone(host), config.plugin_admin_token.clone());
     }
@@ -189,6 +202,8 @@ async fn run(overrides: cli::Overrides) -> Result<(), String> {
         plugin_host = config.plugin_host_label(),
         plugin_root = %config.plugin_root.display(),
         plugins = plugin_count,
+        connectors = connector_count,
+        connector_token_key_set = config.connectors.token_key.is_some(),
         plugin_require_signature = config.plugin_require_signature,
         plugin_enforce_permissions = config.plugin_enforce_permissions,
         plugin_instances = config.plugin_host_instances,

@@ -1,6 +1,6 @@
 # dsh-rust v0.2.3 Release Notes (P17 Closure)
 
-> Status: **P1–P18 complete (desktop Managed launch coordinated, GUI smoke passed); tagging/publishing pending** | Release date: to be coordinated with `dsh-desktop` | Previous version: v0.2.2
+> Status: **P1–P19 complete (desktop Managed launch coordinated, GUI smoke passed; P19 adds connector accounts); tagging/publishing pending** | Release date: to be coordinated with `dsh-desktop` | Previous version: v0.2.2
 >
 > Contract version: `1.0.0` (frozen in P16) | Product version: `0.2.3`
 >
@@ -17,6 +17,7 @@
 7. **Long-running operation**: time-based event archiving/cleanup, JSONL session export and a read-only audit view; `sqlite`/`memory` storage backends are switchable.
 8. **Plugin governance**: manifest signature verification, permission and path checks, a host instance pool, per-plugin hot reload, and plugin lifecycle/tool-call events in the session event stream and desktop SSE.
 9. **Runtime model settings**: channels are generalized to any OpenAI-compatible service. The desktop "Settings → Models" page can add/edit/enable/delete channels and sync upstream model lists; config is atomically persisted to `models.json` (Unix 0600) and survives restarts, and activation takes effect on the next step without changing startup env or restarting the service.
+10. **Connector accounts**: mirrors dsh-java 0.2.3 `dsh-connector-providers` with `/api/harness/connectors/**` and five providers (Feishu/WeCom/DingTalk acquire tokens server-side, Notion/Linear use OAuth2), with AES-256-GCM token caching. The desktop "Extensions → Connectors" page is no longer empty under `DSH_AGENT_RUNTIME=rust`.
 
 ## 2. New Capabilities
 
@@ -75,7 +76,7 @@ Unmatched `/api/harness/*` requests return an empty payload with `X-DSH-Degraded
 - After binding, stdout prints a single-line JSON ready message; logs go to stderr.
 - Graceful SIGTERM shutdown; configuration/bind errors `exit 1`, normal shutdown `exit 0`.
 - Unix `sidecar-smoke`: spawn → ready → auth 401/200 → SIGTERM → exit 0 with no orphan processes.
-- Desktop 0.2.3 coordination: Managed mode still launches the Java JAR by default (connectors / EMIS / bots / digital humans come from dsh-java); set `DSH_AGENT_RUNTIME=rust` / `DSH_RUST_BIN` to opt into this sidecar, and the desktop falls back to Rust when Java is unavailable. Releases bundle `resources/agent/dsh-runtime`.
+- Desktop 0.2.3 coordination: Managed mode still launches the Java JAR by default (EMIS / bots / digital humans come from dsh-java; connectors exist on both runtimes, see §2.11); set `DSH_AGENT_RUNTIME=rust` / `DSH_RUST_BIN` to opt into this sidecar, and the desktop falls back to Rust when Java is unavailable. Releases bundle `resources/agent/dsh-runtime`.
 
 ### 2.5 Authentication and Multi-tenancy
 
@@ -86,7 +87,7 @@ Unmatched `/api/harness/*` requests return an empty payload with `X-DSH-Degraded
 | DELETE | `/api/harness/settings/api-keys` | Delete a key by fingerprint |
 
 - `DSH_API_KEY` / `DSH_API_KEYS` / `DSH_API_KEYS_FILE` support multiple keys and `key[:tenant]` mapping; both `X-API-Key` and `Authorization: Bearer` work.
-- Unauthenticated allowlist: `GET /health` and `GET /api/harness/config/effective`; when no key is configured, behavior matches 0.2.2.
+- Unauthenticated allowlist: `GET /health`, `GET /api/harness/config/effective` and the connector OAuth callback (`GET /api/harness/connectors/accounts/{id}/oauth/callback`); when no key is configured, behavior matches 0.2.2.
 - `X-Tenant-Id` selects the tenant (default `default`); sessions, events and plugin configuration are isolated by `tenant_id`; cross-tenant access is treated as not found.
 
 ### 2.6 Event Governance, Export and Audit
@@ -116,7 +117,7 @@ Unmatched `/api/harness/*` requests return an empty payload with `X-DSH-Degraded
 
 - `CONTRACT_VERSION`, `contracts/VERSION`, `fixtures/index.json` and OpenAPI `info.version` are all `1.0.0`.
 - Existing `contracts/v1` schemas/fields are unchanged; new capabilities are additive; native endpoints remain on the original track.
-- Contract stats: **70 schemas / 159 refs / 32 fixtures / 0 warnings**.
+- Contract stats: **76 schemas / 180 refs / 35 fixtures / 0 warnings**.
 
 ### 2.10 New Configuration
 
@@ -139,6 +140,31 @@ Unmatched `/api/harness/*` requests return an empty payload with `X-DSH-Degraded
 | `DSH_PLUGIN_ENFORCE_PERMISSIONS` | `0` | Enforce plugin permission declarations |
 | `DSH_PLUGIN_HOST_INSTANCES` | `1` | Number of host instances (at least 1) |
 | `DSH_PLUGIN_CONTAINER_MODE` | `process` | `none｜process` (`docker` not implemented) |
+| `DSH_CONNECTOR_TOKEN_KEY` | empty (random) | Connector token cache key (Base64 32 bytes); a random session key is generated when unset |
+| `DSH_FEISHU_APP_ID` / `DSH_FEISHU_APP_SECRET` | empty | Feishu connector credentials |
+| `DSH_WECOM_CORP_ID` / `DSH_WECOM_CORP_SECRET` | empty | WeCom connector credentials |
+| `DSH_DINGTALK_APP_KEY` / `DSH_DINGTALK_APP_SECRET` | empty | DingTalk connector credentials |
+| `DSH_NOTION_CLIENT_ID` / `DSH_NOTION_CLIENT_SECRET` | empty | Notion OAuth2; the connector is not registered when unset |
+| `DSH_LINEAR_CLIENT_ID` / `DSH_LINEAR_CLIENT_SECRET` | empty | Linear OAuth2; the connector is not registered when unset |
+| `DSH_NOTION_REDIRECT_URI` / `DSH_LINEAR_REDIRECT_URI` | `http://localhost:8090/api/harness/connectors/accounts/{id}/oauth/callback` | OAuth callback URL (Rust defaults to 8090, Java to 8080) |
+
+### 2.11 Connector Accounts (dsh-java 0.2.3 sync)
+
+| Method | Path | Description |
+| --- | --- | --- |
+| GET | `/api/harness/connectors/assessments` | Assessment catalog (7 entries: feishu/wecom/dingtalk/notion/linear/tencent-docs/tencent-meeting (same order as Java)) |
+| GET | `/api/harness/connectors/accounts` | Account statuses (sorted by `connectorId`, passively refreshed on read) |
+| GET | `/api/harness/connectors/accounts/{connectorId}` | Single account status; unregistered → `A0400` |
+| POST | `/api/harness/connectors/accounts/{connectorId}/connect` | Start or restart authorization |
+| GET | `/api/harness/connectors/accounts/{connectorId}/oauth/callback` | OAuth callback (unauthenticated) |
+| POST | `/api/harness/connectors/accounts/{connectorId}/disconnect` | Disconnect and clear the encrypted cache |
+| POST | `/api/harness/connectors/accounts/{connectorId}/refresh` | Explicit refresh |
+
+- State machine: one-time `state` (600s TTL, constant-time compare), passive refresh of expired grants, local-first logout; failures collapse into `{code,message,retryable}` diagnostics without leaking vendor payloads.
+- Tokens: AES-256-GCM, ciphertext `Base64URL(nonce||ciphertext)` in a process-local map, AAD-bound to `connectorId`; tokens never appear in responses or logs.
+- Registration: Feishu/WeCom/DingTalk are always registered (missing credentials yield `*_CREDENTIALS_REQUIRED`); Notion/Linear register only when client credentials exist.
+- **Callback port differs from dsh-java**: the Java runtime defaults to `http://localhost:8080/api/harness/connectors/accounts/{id}/oauth/callback` (its service port), while the Rust sidecar binds 8090 and defaults to `http://localhost:8090/...`. Set `DSH_NOTION_REDIRECT_URI` / `DSH_LINEAR_REDIRECT_URI` to the actually bound port when registering the callback in the Notion / Linear console, switching runtimes, or changing `--bind`; otherwise the browser hits an unbound port and the authorization code is never exchanged.
+- The surface is no longer part of the T2 degraded set; `A0503` is returned when connectors are not assembled.
 
 ## 3. P17 Closure Work
 
@@ -174,7 +200,7 @@ The desktop only relies on streaming with the `message` body and the `/api/harne
 | --- | --- |
 | `cargo fmt --all -- --check` | Pass |
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | Pass |
-| `cargo test --workspace --all-features` | **306 passed / 0 failed** |
+| `cargo test --workspace --all-features` | **326 passed / 0 failed** |
 | `node contracts/tools/validate.mjs` | **70 schemas / 159 refs / 32 fixtures / 0 warnings** |
 | `node contracts/tools/generate-openapi.mjs --check` | No diff |
 | `sidecar-smoke` (Unix) | spawn → ready → auth 401/200 → SIGTERM → exit 0; with MockHost enabled the host child is reaped too |
@@ -205,4 +231,17 @@ The desktop only relies on streaming with the `message` body and the `/api/harne
 - Plugin signing uses a shared-key HMAC-SHA256 (no new dependency in this version), not a public-key trust chain; a distribution trust system would require replacement.
 - Container isolation ships `process` only; `docker` and other runtimes are reserved interfaces.
 - T2 advanced domains (digital humans, devices, A2A, collaboration, channels, bots, etc.) are degraded empty states, not real implementations.
+- Connector OAuth callbacks default to a different port than dsh-java: 8090 for the Rust sidecar vs 8080 for Java; override `DSH_{NOTION,LINEAR}_REDIRECT_URI` when switching runtimes or changing `--bind`.
 - Multi-tenancy is row-level isolation in one database; SQLite remains single-process, single-file, without cross-host shared storage.
+
+## 7. Upstream alpha.4 sync (2026-12-11)
+
+- Tool descriptors now accept an optional `environmentMode` (`bound`/`explicit`/`independent`, defaulting to independent); `read_file` is bound and the other built-ins are independent. This is metadata only and does not change tool execution or approval.
+- Contract version stays at 1.0.0 with backward-compatible payloads. Fork inclusive-seq, compaction handoff, and session-store prototype-name guards were assessed as not applicable to this sidecar and were not ported.
+- Verification commands and results are recorded in `release-v0.2.3-development-notes.md` section 5.
+
+## 8. Implementation closeout (2026-12-12)
+
+- Aligned with the dsh-java 0.2.3 closeout: the sole adopted alpha.4 item (`environmentMode` metadata) was reviewed and kept behavior-neutral; the three not-applicable assessments remain. No dependency, module, or database table was added.
+- Full gate re-run passed: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-features` (307 passed / 0 failed), contract validation (70 schemas / 159 refs / 32 fixtures / 0 warnings), and `generate-openapi.mjs --check` with no diff.
+- Product version `0.2.3` and contract version `1.0.0` are unchanged; stale wording in `llms.txt` and `CHANGELOG.md` was corrected.

@@ -91,6 +91,8 @@ pub struct Config {
     pub event_archive_before_clean: bool,
     /// 事件归档目录（默认 `<db 所在目录>/archive`）。
     pub event_archive_dir: PathBuf,
+    /// 连接器账号配置（凭据、OAuth 端点与令牌缓存密钥）。
+    pub connectors: dsh_infra::ConnectorSettings,
 }
 
 /// 命令行覆盖项，优先级高于同名环境变量。
@@ -306,6 +308,7 @@ impl Config {
             event_retention_days,
             event_archive_before_clean,
             event_archive_dir,
+            connectors: connector_settings(),
         })
     }
 
@@ -348,6 +351,57 @@ impl Config {
 
 fn env_or(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_owned())
+}
+
+/// 连接器配置：凭据缺失表示未接入，端点均可用环境变量覆盖。
+fn connector_settings() -> dsh_infra::ConnectorSettings {
+    use dsh_infra::connector::{dingtalk, feishu, linear, notion, wecom};
+    dsh_infra::ConnectorSettings {
+        token_key: optional_env("DSH_CONNECTOR_TOKEN_KEY"),
+        feishu: dsh_infra::FeishuSettings {
+            app_id: optional_env("DSH_FEISHU_APP_ID"),
+            app_secret: optional_env("DSH_FEISHU_APP_SECRET"),
+            token_endpoint: env_or("DSH_FEISHU_TOKEN_ENDPOINT", feishu::DEFAULT_TOKEN_ENDPOINT),
+        },
+        wecom: dsh_infra::WeComSettings {
+            corp_id: optional_env("DSH_WECOM_CORP_ID"),
+            corp_secret: optional_env("DSH_WECOM_CORP_SECRET"),
+            token_endpoint: env_or("DSH_WECOM_TOKEN_ENDPOINT", wecom::DEFAULT_TOKEN_ENDPOINT),
+        },
+        dingtalk: dsh_infra::DingTalkSettings {
+            app_key: optional_env("DSH_DINGTALK_APP_KEY"),
+            app_secret: optional_env("DSH_DINGTALK_APP_SECRET"),
+            token_endpoint: env_or(
+                "DSH_DINGTALK_TOKEN_ENDPOINT",
+                dingtalk::DEFAULT_TOKEN_ENDPOINT,
+            ),
+        },
+        notion: dsh_infra::NotionSettings {
+            client_id: optional_env("DSH_NOTION_CLIENT_ID"),
+            client_secret: optional_env("DSH_NOTION_CLIENT_SECRET"),
+            redirect_uri: env_or("DSH_NOTION_REDIRECT_URI", notion::DEFAULT_REDIRECT_URI),
+            authorize_endpoint: env_or(
+                "DSH_NOTION_AUTHORIZE_ENDPOINT",
+                notion::DEFAULT_AUTHORIZE_ENDPOINT,
+            ),
+            token_endpoint: env_or("DSH_NOTION_TOKEN_ENDPOINT", notion::DEFAULT_TOKEN_ENDPOINT),
+            revoke_endpoint: env_or(
+                "DSH_NOTION_REVOKE_ENDPOINT",
+                notion::DEFAULT_REVOKE_ENDPOINT,
+            ),
+        },
+        linear: dsh_infra::LinearSettings {
+            client_id: optional_env("DSH_LINEAR_CLIENT_ID"),
+            client_secret: optional_env("DSH_LINEAR_CLIENT_SECRET"),
+            redirect_uri: env_or("DSH_LINEAR_REDIRECT_URI", linear::DEFAULT_REDIRECT_URI),
+            authorize_endpoint: env_or(
+                "DSH_LINEAR_AUTHORIZE_ENDPOINT",
+                linear::DEFAULT_AUTHORIZE_ENDPOINT,
+            ),
+            token_endpoint: env_or("DSH_LINEAR_TOKEN_ENDPOINT", linear::DEFAULT_TOKEN_ENDPOINT),
+            scope: env_or("DSH_LINEAR_SCOPE", linear::DEFAULT_SCOPE),
+        },
+    }
 }
 
 /// 读取并解析 `DSH_TOOL_POLICY` 指向的策略 JSON；未配置返回 `None`。

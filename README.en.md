@@ -59,7 +59,7 @@ All changes are recorded in [CHANGELOG](./CHANGELOG.md). This README keeps only 
 - **Native capabilities retained**: ReAct loop, SQLite persistence and continuation, event replay, FakeModel by default plus runtime-configurable OpenAI-compatible channels, `echo`/`clock`/`read_file` and the plugin host.
 - **Contract freeze**: `CONTRACT_VERSION = 1.0.0`, 70 schemas / 159 refs / 32 fixtures; validate and openapi check pass.
 
-Not included: real implementations of T2 advanced domains (digital humans, devices, connectors, A2A, collaboration, channels, bots) — only degraded empty states; plugin signing uses shared-key HMAC and container isolation ships `process` only. See `docs/0.2.3/spec.md`.
+Not included: real implementations of T2 advanced domains (digital humans, devices, A2A, collaboration, channels, bots) — only degraded empty states; plugin signing uses shared-key HMAC and container isolation ships `process` only. Connector accounts are implemented in this version (see §5.4). See `docs/0.2.3/spec.md`.
 
 ---
 
@@ -147,6 +147,15 @@ Run with `DSH_FAKE_SCRIPT=tool` to trigger a `clock` tool call followed by a sum
 | `DSH_PLUGIN_ENFORCE_PERMISSIONS` | `0` | Enforce plugin permission declarations |
 | `DSH_PLUGIN_HOST_INSTANCES` | `1` | Number of host instances (at least 1) |
 | `DSH_PLUGIN_CONTAINER_MODE` | `process` | `none` / `process` (`docker` not implemented) |
+| `DSH_CONNECTOR_TOKEN_KEY` | empty (random) | Connector token cache key (Base64 32 bytes); a random session key is generated when unset |
+| `DSH_FEISHU_APP_ID` / `DSH_FEISHU_APP_SECRET` | empty | Feishu connector credentials; missing credentials return `FEISHU_CREDENTIALS_REQUIRED` |
+| `DSH_WECOM_CORP_ID` / `DSH_WECOM_CORP_SECRET` | empty | WeCom connector credentials |
+| `DSH_DINGTALK_APP_KEY` / `DSH_DINGTALK_APP_SECRET` | empty | DingTalk connector credentials |
+| `DSH_NOTION_CLIENT_ID` / `DSH_NOTION_CLIENT_SECRET` | empty | Notion OAuth2; the connector is not registered when unset |
+| `DSH_LINEAR_CLIENT_ID` / `DSH_LINEAR_CLIENT_SECRET` | empty | Linear OAuth2; the connector is not registered when unset |
+| `DSH_NOTION_REDIRECT_URI` / `DSH_LINEAR_REDIRECT_URI` | `http://localhost:8090/api/harness/connectors/accounts/{id}/oauth/callback` | OAuth callback URL; the default port follows the Rust sidecar (8090), override it when the port changes |
+
+> **Connector callback port differs from dsh-java**: the Java runtime defaults the connector callback to `http://localhost:8080/api/harness/connectors/accounts/{id}/oauth/callback` (its service port), while the Rust sidecar binds **8090** and therefore defaults to `http://localhost:8090/...`. When registering the callback in the Notion / Linear console, switching between runtimes, or changing `--bind`, set `DSH_NOTION_REDIRECT_URI` / `DSH_LINEAR_REDIRECT_URI` to the port the process actually listens on; otherwise the browser is redirected to an unbound port and the code exchange never happens.
 
 ```bash
 DEEPSEEK_API_KEY=... DSH_MODEL=deepseek cargo run -p dsh-runtime
@@ -254,14 +263,15 @@ dsh-runtime --bind 127.0.0.1:0 --api-key <random key> --data-dir <appdata>
 
 ### 5.3 Authentication
 
-- With `DSH_API_KEY` set, every endpoint except `GET /health` and `GET /api/harness/config/effective` requires `X-API-Key` or `Authorization: Bearer`.
+- With `DSH_API_KEY` set, every endpoint except `GET /health`, `GET /api/harness/config/effective` and the connector OAuth callback (`GET /api/harness/connectors/accounts/{id}/oauth/callback`) requires `X-API-Key` or `Authorization: Bearer`.
 - With no key configured, authentication is off and External mode works out of the box.
 - Management endpoints (policies, API keys, plugin admin) require `DSH_PLUGIN_ADMIN_TOKEN` or loopback access.
 
 ### 5.4 Capability boundaries
 
 - T0/T1: sessions, messages, streaming, cancel, plugin page, workspaces, model settings read/write, and approval/question runtime surfaces are implemented.
-- T2: digital humans, devices, connectors, A2A, collaboration, channels and bots return empty states with `X-DSH-Degraded: 1`; with `DSH_COMPAT_STRICT=1` they return 404.
+- Connector accounts: `/api/harness/connectors/**` assessments, account status, connect/callback/refresh/disconnect; Feishu/WeCom/DingTalk acquire tokens server-side, Notion/Linear use OAuth2; tokens are cached with AES-256-GCM and never returned to the desktop. The OAuth callback defaults to port **8090** on Rust and 8080 on Java — override `DSH_{NOTION,LINEAR}_REDIRECT_URI` when switching runtimes or changing `--bind`.
+- T2: digital humans, devices, A2A, collaboration, channels and bots return empty states with `X-DSH-Degraded: 1`; with `DSH_COMPAT_STRICT=1` they return 404.
 - Desktop approval/question UI and Managed (Java/Rust) launch logic ship with `dsh-desktop` 0.2.3.
 
 ---
@@ -299,7 +309,7 @@ Change flow: schema → fixture → `dsh-types` → `contracts/CHANGELOG.md`.
 | --- | --- |
 | `cargo fmt --all --check` | Passing |
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | Passing |
-| `cargo test --workspace --all-features` | 306 passed |
+| `cargo test --workspace --all-features` | 307 passed |
 | `node contracts/tools/validate.mjs` | 70 schemas / 159 refs / 32 fixtures, 0 warnings |
 | `node contracts/tools/generate-openapi.mjs --check` | Passing |
 

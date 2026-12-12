@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use dsh_domain::Tool;
-use dsh_types::{Error, JsonSchema, JsonValue, ToolDescriptor};
+use dsh_types::{Error, JsonSchema, JsonValue, ToolDescriptor, ToolEnvironmentMode};
 
 use crate::sandbox::ReadFileSandbox;
 
@@ -36,6 +36,7 @@ impl Tool for ReadFileTool {
             }))
             .expect("valid object schema"),
         )
+        .with_environment_mode(ToolEnvironmentMode::Bound)
     }
 
     fn call(&self, arguments: JsonValue) -> Result<JsonValue, Error> {

@@ -3,7 +3,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use dsh_domain::Tool;
-use dsh_types::{Error, JsonSchema, JsonValue, ToolDescriptor};
+use dsh_types::{Error, JsonSchema, JsonValue, ToolDescriptor, ToolEnvironmentMode};
 
 /// 返回当前 UTC 时间的 RFC3339 文本。
 #[derive(Debug, Default)]
@@ -21,6 +21,7 @@ impl Tool for ClockTool {
             }))
             .expect("valid object schema"),
         )
+        .with_environment_mode(ToolEnvironmentMode::Independent)
     }
 
     fn call(&self, _arguments: JsonValue) -> Result<JsonValue, Error> {

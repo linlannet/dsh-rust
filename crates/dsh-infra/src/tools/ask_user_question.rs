@@ -4,7 +4,10 @@
 //! 不会走到 [`Tool::call`]。若被直接调用说明装配有误，返回内部错误。
 
 use dsh_domain::Tool;
-use dsh_types::{ASK_USER_QUESTION_TOOL, Error, ErrorCode, JsonSchema, JsonValue, ToolDescriptor};
+use dsh_types::{
+    ASK_USER_QUESTION_TOOL, Error, ErrorCode, JsonSchema, JsonValue, ToolDescriptor,
+    ToolEnvironmentMode,
+};
 
 /// 向用户提问并等待回答的占位工具。
 #[derive(Debug, Default)]
@@ -51,6 +54,7 @@ impl Tool for AskUserQuestionTool {
             }))
             .expect("valid object schema"),
         )
+        .with_environment_mode(ToolEnvironmentMode::Independent)
     }
 
     fn call(&self, _arguments: JsonValue) -> Result<JsonValue, Error> {

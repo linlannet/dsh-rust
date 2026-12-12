@@ -1,6 +1,6 @@
 # dsh-rust v0.2.3 开发说明（验证结论与已知限制）
 
-> 状态：**P1–P18 已完成（含桌面 Managed 拉起协同与运行时模型设置）**｜P17 收口：版本号、README/AGENTS/llms、CHANGELOG、三仓协同
+> 状态：**P1–P19 已完成（含桌面 Managed 拉起协同、运行时模型设置与连接器账号）**｜P17 收口：版本号、README/AGENTS/llms、CHANGELOG、三仓协同
 >
 > 依赖上游：`docs/0.2.3/{spec,design,tasks}.md`｜契约版本：`1.0.0`
 
@@ -32,7 +32,7 @@
 | --- | --- |
 | `cargo fmt --all -- --check` | 通过 |
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | 通过 |
-| `cargo test --workspace --all-features` | **306 passed / 0 failed** |
+| `cargo test --workspace --all-features` | **307 passed / 0 failed** |
 | `node contracts/tools/validate.mjs` | **70 schema / 159 refs / 32 fixtures / 0 warnings** |
 | `node contracts/tools/generate-openapi.mjs --check` | 无差异 |
 | `sidecar-smoke`（Unix） | spawn → ready → `/health` 401/200 → SIGTERM → exit 0；启用 MockHost 时宿主子进程同期回收 |
@@ -80,3 +80,30 @@
 - 版本号 `0.2.2 → 0.2.3`，同步 `/health`、`config/effective` 与 `CHANGELOG.md`。
 - 三仓协同：`dsh-desktop` 交付 `RuntimeHandle::ManagedRust`（ready 行 / SIGTERM / 运行记录）并打包 `dsh-runtime`；`dsh-java` 保持 Managed 默认运行时（连接器 / EMIS / Bot / 数字人），Rust 通过 `DSH_AGENT_RUNTIME=rust` 显式启用。
 - 桌面 GUI 冒烟通过：dev 构建 ManagedRust 拉起 → 对话 → 审批挂起/恢复 → `done` → 优雅退出，无孤儿进程（证据：`dsh-desktop/tests/evidence/gui-managed-rust-smoke.json`）；仅剩打 tag 与服务端发布动作。
+
+## 五、参考源 alpha.4 同步（2026-12-11）
+
+- 判定：上游四项中只采纳工具 `environmentMode` 元数据；fork inclusive seq、compaction handoff、session-store 原型名防护在本仓无对应组件，未移植（详见 design §十六）。
+- 实施：`ToolDescriptor` 增加可选 `environment_mode`（serde 小写 bound/explicit/independent，缺省 None 等价 independent）；内置 `read_file`=bound，`clock`/`echo`/`ask_user_question`=independent；插件工具默认缺失。契约 schema 同步新增可选属性，`CONTRACT_VERSION` 保持 1.0.0。
+- 验证：`cargo fmt --all --check` 与 `cargo clippy --workspace --all-targets --all-features -- -D warnings` 通过；`cargo test --workspace --all-features` 307 passed / 0 failed；`node contracts/tools/validate.mjs` 0 警告、`node contracts/tools/generate-openapi.mjs --check` 无差异。
+
+## 六、实现收口与文档核对（2026-12-12）
+
+> 与 dsh-java 0.2.3 同日「实现收口与设计文件归档」对齐；本仓为 sidecar 形态，无设计文件归档动作，收口聚焦采纳项复核与文档口径统一。
+
+- **采纳项复核**：alpha.4 唯一采纳项（工具 `environmentMode` 元数据）已落地并保持零行为变化，内置工具声明与插件工具缺省语义符合 design §十六；fork inclusive seq、compaction handoff、session-store 原型名防护三项维持「不适用/不移植」判定，不新增无对应组件的功能。
+- **门禁复核**：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`（307 passed / 0 failed）、`node contracts/tools/validate.mjs`（70 schema / 159 refs / 32 fixtures / 0 warnings）、`node contracts/tools/generate-openapi.mjs --check`（无差异）全部通过。
+- **文档口径统一**：`CHANGELOG.md` 的 DeepSeek 限制描述对齐「单渠道已端到端联调」结论；`llms.txt` 契约统计由 65/149/28 修正为 70/159/32，并补记 `environmentMode` 元数据；中英发布说明与开发说明同步收口。
+- **版本不变**：产品版本 `0.2.3`、契约版本 `1.0.0`、发布日期与三仓协同口径均不变；未新增第三方依赖、Maven 模块或数据库表。
+
+## 七、连接器账号同步（dsh-java 0.2.3 `plugins/dsh-connector-providers`，2026-12-12）
+
+> 背景：dsh-java 0.2.3 新增 `dsh-connector-providers` 插件（飞书/企业微信/钉钉服务端取号 + Notion/Linear OAuth2），桌面「扩展 → 连接器」可用；Rust sidecar 此前仅有 T2 空态。本次按 design §3.8 补齐等价实现。
+
+- **契约**：新增 `connector-diagnostic` / `connector-account-status` / `connector-assessment` 与三个响应信封 schema、3 组 fixtures（017/018/019），`openapi.yaml` 再生成；连接器从 `/api/harness` 降级面移出。
+- **实现**：`dsh-types::connector` 值对象、`dsh-domain::connector` 端口/注册表/状态机（一次性 state TTL 600s、恒定时间比较、被动刷新、本地优先登出）、`dsh-case::connector` 用例与 7 条评估目录、`dsh-infra::connector`（AES-256-GCM 密文缓存 + 5 个 Provider）、`dsh-http::compat::connector` 七个端点。
+- **与 Java 对齐**：评估目录顺序（feishu/wecom/dingtalk/notion/linear/tencent-docs/tencent-meeting）、厂商错误归类（响应不可解析 → `*_TOKEN_FETCH_FAILED` 可重试；厂商明确拒绝 → `*_TOKEN_REJECTED` 不可重试）、令牌缓存读写失败折叠为状态诊断（`CONNECT_FAILED`/`AUTHORIZATION_FAILED`/`REFRESH_FAILED`/`TOKEN_CACHE_UNAVAILABLE`，可重试）、`/accounts` 按 `connectorId` 升序，逐条对齐 dsh-java 0.2.3。
+- **鉴权**：OAuth 回调加入免鉴权白名单（浏览器直达），其余端点仍需 API Key；回调安全性由一次性 `code` + 600s `state` 保证。
+- **依赖例外**：`aes-gcm 0.10` + `base64 0.22` 仅进入 `dsh-infra`，已在 `design.md` §3.8、`spec.md` 非目标第 5 条与 `AGENTS.md` 登记。
+- **验证**：`cargo test --workspace --all-features` 326 passed / 0 failed；契约 76 schema / 180 refs / 35 fixtures / 0 warnings；二进制冒烟确认 `connectors=3`、7 条评估、账号列表非空、未知 id 400、其余 T2 路径仍带 `X-DSH-Degraded: 1`。
+- **版本不变**：产品 `0.2.3`、契约 `1.0.0`；无数据库表变更。

@@ -33,7 +33,7 @@ dsh-desktop (Tauri 2 + React 19)
         dsh-plugin-host（多实例/隔离；热重载；签名/权限声明校验）
 ```
 
-关键约束沿用 0.2.2：`http → case → domain → types` 不新增环；兼容层与新能力只做**翻译/编排**，不重复实现业务；不引入第三方依赖；`contracts/v1` 既有 schema/字段不可变。
+关键约束沿用 0.2.2：`http → case → domain → types` 不新增环；兼容层与新能力只做**翻译/编排**，不重复实现业务；不引入第三方依赖（**唯一例外**：连接器令牌加密引入 `aes-gcm` + `base64`，理由见 §3.8）；`contracts/v1` 既有 schema/字段不可变。
 
 ## 二、双契约分流
 
@@ -131,10 +131,67 @@ crates/dsh-http/src/compat/
 
 `/api/harness/*` 未命中显式路由时：`GET` → `{"code":"00000","info":"ok","data":[]}` + `X-DSH-Degraded: 1` + WARN 日志；其它方法 → `{"code":"00000","data":null}`。`DSH_COMPAT_STRICT=1` 时改 404。兜底仅限 `/api/harness` 前缀；`/api/agent/*`、`/api/sessions/*` 保持严格 404。
 
+**0.2.3 变更**：连接器（`/api/harness/connectors/**`）已由 §3.8 真实实现并从降级面移出；兜底仍覆盖 bots / digital-humans / devices / collaboration / channels 等其余路径。
+
 ### 3.7 T1 设置面
 
 - `/api/agent/workspaces` CRUD：以配置的工作区根为白名单，越界 `A0400`。
 - `/api/harness/settings/models*`：渠道 CRUD、激活与上游模型发现。`POST /settings/models` 校验后 upsert，首个启用渠道可自动激活；`POST /settings/models/active` 切换生效渠道；`DELETE /settings/models/{channelCode}` 删除后晋升首个启用渠道；`POST /settings/models/discover` 代理 openai / anthropic / ollama 的模型列表。配置原子落盘 `DSH_MODELS_FILE`（默认与数据库同目录 `models.json`，Unix 0600），激活后下一步即生效；`GET /runtime/models` 仅返回启用且 `modelCode` 非空的渠道，不含 key/baseUrl。
+
+### 3.8 连接器账号面（对齐 dsh-java 0.2.3 `plugins/dsh-connector-providers`）
+
+桌面「设置 → 扩展 → 连接器」在 0.2.3 由 Java 插件提供；Rust sidecar 本版补齐等价实现，语义逐条对齐：
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/harness/connectors/assessments` | 评估目录（静态 7 条，feishu/wecom/dingtalk/notion/linear/tencent-docs/tencent-meeting，顺序与 Java 一致） |
+| GET | `/api/harness/connectors/accounts` | 已注册 Provider 的账号状态（按 `connectorId` 升序，读取时被动刷新） |
+| GET | `/api/harness/connectors/accounts/{connectorId}` | 单连接器状态；未注册 → `A0400` |
+| POST | `/api/harness/connectors/accounts/{connectorId}/connect` | 发起连接/再次授权 |
+| GET | `/api/harness/connectors/accounts/{connectorId}/oauth/callback` | OAuth 回调（**免鉴权**） |
+| POST | `/api/harness/connectors/accounts/{connectorId}/disconnect` | 断开并清空本地密文缓存 |
+| POST | `/api/harness/connectors/accounts/{connectorId}/refresh` | 显式刷新 |
+
+**分层落点**
+
+| 层 | 文件 | 职责 |
+| --- | --- | --- |
+| 契约 | `contracts/v1/http/desktop/connector-*.schema.json` + `fixtures/http/desktop/017..019` | 状态/诊断/评估 schema，信封复用 |
+| types | `dsh-types::connector` | `ConnectorAccountState/Status/Diagnostic/Assessment`（不含令牌字段） |
+| domain | `dsh-domain::connector` | `ConnectorAccountPort`、`ConnectorTokenGrant`（Debug 脱敏）、`ConnectorTokenCache`、注册表、`ConnectorAccountService` 状态机 |
+| case | `dsh-case::connector` | 评估目录 + 用例出口；未知 id → `A0400` |
+| infra | `dsh-infra::connector::{cache,feishu,wecom,dingtalk,notion,linear}` | AES-GCM 令牌缓存与 5 个渠道适配器 |
+| http | `dsh-http::compat::connector` + `routes::CONNECTOR_*` | 协议转换；未装配 → `A0503` |
+
+**状态机**（`ConnectorAccountService`）
+
+1. `connect`：端口返回 `Authorized` → 写密文缓存并置 `CONNECTED`；返回 `AuthorizationRequired` → 记录一次性 state（TTL 600s）并置 `AUTHORIZATION_REQUIRED`；端口错误 → `ERROR` + 分类诊断。
+2. `complete_authorization`：校验 `code` 非空、state 存在、未过期、恒定时间比较；失败返回 `AUTHORIZATION_NOT_STARTED / _EXPIRED / _STATE_MISMATCH`，**不写入令牌**。
+3. `status`：`CONNECTED` 且授予过期、或 `EXPIRED` 且有授予 → 被动刷新；有状态却无授予 → `TOKEN_NOT_FOUND`，绝不伪报已连接。
+4. `disconnect`：本地优先——远端吊销失败也清理密文缓存，诊断置 `DISCONNECT_FAILED`。
+5. 所有第三方错误折叠为 `ConnectorDiagnostic{code,message,retryable}`，不透传原始响应体；5xx/429 可重试，4xx 明确拒绝。
+
+**令牌与会话密钥**
+
+- `AesGcmTokenCache`：AES-256-GCM，密文 `Base64URL(nonce||ciphertext)` 存进程内 Map，AAD 绑定 `connectorId`（串 id 读取必然失败）；明文仅在加解密瞬间存在于栈上。
+- 密钥来源 `DSH_CONNECTOR_TOKEN_KEY`（Base64 32 字节）；缺省生成随机会话密钥，进程重启即失效（不落盘）。
+
+**凭据与端点环境变量**
+
+| 连接器 | 必填 | 端点覆盖 |
+| --- | --- | --- |
+| 飞书 | `DSH_FEISHU_APP_ID` / `DSH_FEISHU_APP_SECRET` | `DSH_FEISHU_TOKEN_ENDPOINT` |
+| 企业微信 | `DSH_WECOM_CORP_ID` / `DSH_WECOM_CORP_SECRET` | `DSH_WECOM_TOKEN_ENDPOINT` |
+| 钉钉 | `DSH_DINGTALK_APP_KEY` / `DSH_DINGTALK_APP_SECRET` | `DSH_DINGTALK_TOKEN_ENDPOINT` |
+| Notion | `DSH_NOTION_CLIENT_ID` / `DSH_NOTION_CLIENT_SECRET` | `DSH_NOTION_{AUTHORIZE,TOKEN,REVOKE}_ENDPOINT`、`DSH_NOTION_REDIRECT_URI` |
+| Linear | `DSH_LINEAR_CLIENT_ID` / `DSH_LINEAR_CLIENT_SECRET` | `DSH_LINEAR_{AUTHORIZE,TOKEN}_ENDPOINT`、`DSH_LINEAR_REDIRECT_URI`、`DSH_LINEAR_SCOPE` |
+
+- 飞书/企业微信/钉钉**始终注册**（缺凭据 → `*_CREDENTIALS_REQUIRED` 诊断）；Notion/Linear 仅在配置客户端凭据时注册（与 Java 一致）。
+- 默认回调地址为 `http://localhost:8090/api/harness/connectors/accounts/{id}/oauth/callback`（Rust sidecar 默认端口），可用 `*_REDIRECT_URI` 覆盖；端口变化时必须同步覆盖。
+
+**依赖例外**：`aes-gcm 0.10` + `base64 0.22`。理由是 AEAD 不能用标准库手写实现（手写 AEAD 等于自造密码学），且 `aes-gcm` 为 RustCrypto 维护的主流实现；`base64` 用于密钥/密文/state 编码。二者仅进入 `dsh-infra`，`dsh-domain`/`dsh-http` 不感知。
+
+**测试**：`crates/dsh-case/tests/connector_accounts.rs`（过期被动刷新、state 不匹配、登出清理、密文往返与 Debug 脱敏、注册约束）、`crates/dsh-http/tests/connectors.rs`（7 条评估、服务端取号连接/刷新/断开、OAuth 回调三步、未知 id、未装配 `A0503`、回调免鉴权）。
 
 ## 四、鉴权、CORS 与多租户
 
@@ -142,7 +199,7 @@ crates/dsh-http/src/compat/
 
 - `DSH_API_KEY`：配置后启用校验。支持 `X-API-Key` 与 `Authorization: Bearer`。
 - 多 key：`DSH_API_KEY` 支持逗号分隔多值；管理端点 `GET/POST/DELETE /api/harness/settings/api-keys`（需 `DSH_PLUGIN_ADMIN_TOKEN` 或回环）增删 key。key 不落日志、不落普通存储（仅内存/受限文件）。
-- 免鉴权白名单：`GET /health`、`GET /api/harness/config/effective`。
+- 免鉴权白名单：`GET /health`、`GET /api/harness/config/effective`、`GET /api/harness/connectors/accounts/{id}/oauth/callback`（回调由浏览器直接打开，安全性由一次性 `code` + 10 分钟内有效的 `state` 保证）。
 - 未配置时不校验（与 0.2.2 一致，External 开箱即用）。
 - 与 `DSH_PLUGIN_ADMIN_TOKEN` 职责分离：前者管 API 访问，后者管插件管理端点。
 
@@ -152,7 +209,7 @@ crates/dsh-http/src/compat/
 - `DSH_API_KEYS_FILE`（可选）：每行 `key[:tenant]`，忽略空行与 `#` 注释；启动时载入并与环境变量合并（环境变量优先）。运行期新增的 key 与文件来源的 key 会回写该文件（Unix 下权限 0600），环境变量注入的 key **不落盘**。
 - 管理端点返回 `ApiKeyInfo { id, hint, tenant, source, createdAt }`：`hint` 仅保留首尾 4 字符，`id` 为不可逆指纹，用于 DELETE；响应永不回显原始 key。
 - 管理端点鉴权复用 `DSH_PLUGIN_ADMIN_TOKEN`（`x-plugin-admin-token`）或回环；与业务 API Key 完全分离，避免两套凭证语义混淆。
-- 白名单按方法判定：仅 `GET /health` 与 `GET /api/harness/config/effective` 豁免，其它方法（含 POST /health）仍需 key。
+- 白名单按方法判定：仅 `GET /health`、`GET /api/harness/config/effective` 与 `GET .../connectors/accounts/{id}/oauth/callback` 豁免，其它方法（含 POST /health）仍需 key。
 
 ### 4.2 多租户隔离（本版交付）
 
@@ -528,3 +585,35 @@ dsh-runtime
 | CLI 解析 | 手写 `std::env::args()` | 引入 clap（违反不新增依赖） |
 | ready 信号 | stdout 单行 JSON | 仅靠 HTTP 轮询（首启延迟高） |
 | 关闭信号 | rust 捕获 SIGTERM，桌面 SIGTERM→SIGKILL 兜底 | 桌面直接 child.kill()（SIGKILL，孤儿进程） |
+
+## 十六、参考源 alpha.4 增量（跨仓同步判定，2026-12-11）
+
+> 基线：`dsh-v0.2.3-alpha.3`→`dsh-v0.2.3-alpha.4`（`da0d984253`，737 提交）。dsh-java 已按适用项完成无表变更实施；本仓按 sidecar 形态重新判定，不做机械移植。
+
+### 16.1 适用性判定
+
+| 上游项 | 本仓结论 | 理由 |
+| --- | --- | --- |
+| Session fork inclusive seq | 不移植 | 本仓无 fork / 父前缀概念，`seq` 仅作事件存储与增量回放游标；引入 fork 需独立提案与契约版本升级 |
+| 工具 `environmentMode` 声明 | 采纳元数据 | `ToolDescriptor` 增加可选 `environmentMode`，对齐 Java `ToolEnvironmentSupport`；纯声明，ToolRegistry 注册/调用行为零变化 |
+| compaction checkpoint handoff | 不移植 | 本仓无压缩引擎/摘要提示词；Java 侧 `BasicCompactionEngine` 已实现，桌面 E2E 探针负责验证约束保留 |
+| session-store 原型名防护 | 不适用 | 事件载荷用 serde 反序列化为强类型结构，无 JS 原型链污染入口；不新增无调用方的过滤层 |
+
+### 16.2 environmentMode 元数据设计
+
+- `dsh-types` 新增 `ToolEnvironmentMode { Bound, Explicit, Independent }`，序列化为小写 `bound`/`explicit`/`independent`（对齐上游 TS 与 Java 枚举语义）。
+- `ToolDescriptor` 增加 `#[serde(default, skip_serializing_if = "Option::is_none")] pub environment_mode: Option<ToolEnvironmentMode>`；缺省等价于 `independent`，旧载荷反序列化不受影响。
+- `ToolDescriptor::new()` 保持原签名并默认 `None`；新增 `with_environment_mode()` 供内置工具显式声明。内置工具：`read_file` = BOUND，`ask_user_question`/`echo`/`clock` = INDEPENDENT。
+- 契约只新增可选属性：`contracts/v1/common/tool.schema.json` 增加 `environmentMode` 枚举属性，`contracts/v1/common/enums.schema.json` 增加 `$defs.environmentMode`；`additionalProperties: true` 与 `CONTRACT_VERSION = "1.0.0"` 不变，不破坏 0.2.1/0.2.2 回放。
+- 非目标：不把 environmentMode 用于调度、权限或远程执行；不改 SSE 事件、HTTP 端点与插件工具注册流程。
+
+### 16.3 验证
+
+- `cargo test -p dsh-types` 覆盖默认缺失、显式声明、小写序列化与未知值默认分支；`cargo test --workspace --all-features` 全量回归。
+- `node contracts/tools/validate.mjs` 0 警告、`node contracts/tools/generate-openapi.mjs --check` 无差异。
+
+### 16.4 实现收口（2026-12-12）
+
+- 与 dsh-java 0.2.3 同日收口对齐：16.1 判定表与 16.2 设计维持不变，唯一采纳项 `environmentMode` 复核为零行为变化的纯元数据；不因 Java 侧的 fork / compaction / ToolDeclarationGuard / Notion·Linear Provider 实现而 reverse 判定（本仓无对应组件或能力面）。
+- 收口仅做门禁复核与文档口径统一：全量 307 tests / 0 failed、clippy `-D warnings`、fmt、契约 0 警告、openapi 无差异；`CHANGELOG.md` 与 `llms.txt` 的过期描述同步修正。
+- 不新增依赖、模块、端点、schema 必填字段或数据库表；产品版本 `0.2.3` / 契约 `1.0.0` 不变。

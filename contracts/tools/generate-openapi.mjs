@@ -793,6 +793,103 @@ paths:
         '400': { $ref: '#/components/responses/InvalidRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/harness/connectors/assessments:
+    get:
+      operationId: connectorAssessments
+      description: 连接器评估目录（品牌、多语言名称与功能预览）；静态数据，始终返回 7 条。
+      responses:
+        '200':
+          description: Connector assessments
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/connector-assessments.response.schema.json' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/harness/connectors/accounts:
+    get:
+      operationId: connectorAccounts
+      description: 已注册 Provider 的账号状态（按 connectorId 升序）；读取时会被动刷新已过期授予，永不返回令牌。
+      responses:
+        '200':
+          description: Connector account statuses
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/connector-accounts.response.schema.json' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/harness/connectors/accounts/{connectorId}:
+    get:
+      operationId: connectorAccount
+      description: 单连接器账号状态；未注册的 connectorId 返回 A0400。
+      parameters: [{ name: connectorId, in: path, required: true, schema: { type: string, minLength: 1 } }]
+      responses:
+        '200':
+          description: Connector account status
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/connector-account.response.schema.json' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/harness/connectors/accounts/{connectorId}/connect:
+    post:
+      operationId: connectorConnect
+      description: 发起首次连接或再次授权；服务端取号类 Provider 直接返回 CONNECTED，OAuth2 类返回 AUTHORIZATION_REQUIRED 与 authorizationUrl。
+      parameters: [{ name: connectorId, in: path, required: true, schema: { type: string, minLength: 1 } }]
+      responses:
+        '200':
+          description: Connector account status
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/connector-account.response.schema.json' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/harness/connectors/accounts/{connectorId}/oauth/callback:
+    get:
+      operationId: connectorOAuthCallback
+      description: OAuth 回调：免鉴权，交付后端校验一次性 code/state 后换取令牌；失败以 ERROR 状态与分类诊断返回。
+      security: []
+      parameters:
+        - { name: connectorId, in: path, required: true, schema: { type: string, minLength: 1 } }
+        - { name: code, in: query, required: true, schema: { type: string, minLength: 1 } }
+        - { name: state, in: query, required: true, schema: { type: string, minLength: 1 } }
+      responses:
+        '200':
+          description: Connector account status
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/connector-account.response.schema.json' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/harness/connectors/accounts/{connectorId}/disconnect:
+    post:
+      operationId: connectorDisconnect
+      description: 断开并清空本地密文令牌缓存；远端吊销失败不阻断登出。
+      parameters: [{ name: connectorId, in: path, required: true, schema: { type: string, minLength: 1 } }]
+      responses:
+        '200':
+          description: Connector account status
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/connector-account.response.schema.json' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/harness/connectors/accounts/{connectorId}/refresh:
+    post:
+      operationId: connectorRefresh
+      description: 显式刷新令牌；不支持被动刷新的 Provider 返回 ERROR 状态与 REFRESH_UNSUPPORTED 诊断。
+      parameters: [{ name: connectorId, in: path, required: true, schema: { type: string, minLength: 1 } }]
+      responses:
+        '200':
+          description: Connector account status
+          content:
+            application/json:
+              schema: { $ref: './http/desktop/connector-account.response.schema.json' }
+        '400': { $ref: '#/components/responses/InvalidRequest' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
 security:
   - ApiKeyAuth: []
   - BearerAuth: []

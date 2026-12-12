@@ -3,12 +3,13 @@
 > 各版本详情见 `docs/<version>/release-v<version>-development-notes.md`；以下按 crate 与工程项记录变更。
 
 ## 版本号：0.2.3
-- 更新日期：2026-11-29
-- 状态：P1–P18 已完成（0.2.3 收口）
+- 更新日期：2026-11-29，2026-12-02，2026-12-12
+- 状态：P1–P19 已完成（0.2.3 收口）
 - 详情：docs/0.2.3/spec.md、docs/0.2.3/design.md、docs/0.2.3/tasks.md、docs/0.2.3/release-notes-v0.2.3.md
 - 契约版本：1.0.0（独立于产品版本）
 
 - **新增**：
+  - **连接器账号（同步 dsh-java 0.2.3 `dsh-connector-providers`）**：新增 `/api/harness/connectors/**` 七个端点（评估目录、账号列表、单账号、连接、OAuth 回调、断开、刷新）；`dsh-domain::connector` 提供 `ConnectorAccountPort`/`ConnectorTokenCache` 端口与统一状态机（一次性 state TTL 600s、恒定时间比较、读取时被动刷新、本地优先登出）；`dsh-infra::connector` 提供 AES-256-GCM 密文令牌缓存（AAD 绑定 connectorId）与 5 个渠道 Provider（飞书/企业微信/钉钉服务端取号，Notion/Linear OAuth2）；连接器移出 T2 降级面，未装配时返回 `A0503`；评估目录顺序、厂商错误归类（响应不可解析=可重试取号失败、厂商拒绝=不可重试）、缓存写失败折叠为 `CONNECT_FAILED/AUTHORIZATION_FAILED/REFRESH_FAILED` 状态、`TOKEN_CACHE_UNAVAILABLE` 可重试，均与 dsh-java 逐条对齐
   - **运行时模型设置**：新增 `ModelRuntime`（实现 `ModelPort` 热切换）、`ModelFactory`/`ModelDiscovery`/`ModelStore` 端口、`RuntimeModelFactory`、`HttpModelDiscovery` 与 `JsonModelStore`；`POST/DELETE /api/harness/settings/models*` 由恒定 `A0400` 改为真实保存/启用/删除，`POST .../discover` 代理 openai/anthropic/ollama 上游模型列表；渠道泛化为任意 OpenAI 兼容服务，配置原子落盘 `DSH_MODELS_FILE`（默认 `./data/models.json`，Unix 0600）重启保留，激活后下一步生效；`GET /api/harness/runtime/models` 仅返回启用且已选模型的渠道（不含 key/baseUrl）
   - **桌面兼容层**：`/api/harness/**` 统一 `{code,info,data}` 信封与 A 编码错误、CORS、`X-DSH-Degraded` 降级；`config/effective`、会话列表/历史消息、桌面 SSE profile（`meta/chunk/step_break/tool_result/approval/question/done/error`）、按 `agentId` 取消、插件页、工作区与模型设置运行时面
   - **Sidecar 托管契约**：CLI `--version/--help/--bind/--api-key/--data-dir`、stdout 单行 ready、SIGTERM 优雅关闭、退出码约定与 `sidecar-smoke`
@@ -21,7 +22,7 @@
   - **插件安全**：清单 HMAC-SHA256 验签（`DSH_PLUGIN_REQUIRE_SIGNATURE`/`DSH_PLUGIN_VERIFY_KEYS`）、权限声明与路径沙箱（`DSH_PLUGIN_ENFORCE_PERMISSIONS`）
   - **宿主多实例与热重载**：`DSH_PLUGIN_HOST_INSTANCES` 实例池按插件稳定哈希路由、`DSH_PLUGIN_CONTAINER_MODE=process`、`POST /api/harness/plugins/{id}/reload` 单插件热重载
   - **插件事件流**：`plugin_lifecycle`/`plugin_tool_call` 写入 session_event 并进入桌面 SSE
-  - **配置**：新增 `DSH_API_KEY`、`DSH_API_KEYS`、`DSH_API_KEYS_FILE`、`DSH_DEFAULT_TENANT`、`DSH_CORS_ORIGINS`、`DSH_COMPAT_STRICT`、`DSH_TOOL_POLICY`、`DSH_APPROVAL_TIMEOUT_S`、`DSH_APPROVAL_ON_TIMEOUT`、`DSH_EVENT_RETENTION_DAYS`、`DSH_EVENT_ARCHIVE_BEFORE_CLEAN`、`DSH_EVENT_ARCHIVE_DIR`、`DSH_PLUGIN_REQUIRE_SIGNATURE`、`DSH_PLUGIN_VERIFY_KEYS`、`DSH_PLUGIN_ENFORCE_PERMISSIONS`、`DSH_PLUGIN_HOST_INSTANCES`、`DSH_PLUGIN_CONTAINER_MODE`、`DSH_MODELS_FILE`
+  - **配置**：新增 `DSH_API_KEY`、`DSH_API_KEYS`、`DSH_API_KEYS_FILE`、`DSH_DEFAULT_TENANT`、`DSH_CORS_ORIGINS`、`DSH_COMPAT_STRICT`、`DSH_TOOL_POLICY`、`DSH_APPROVAL_TIMEOUT_S`、`DSH_APPROVAL_ON_TIMEOUT`、`DSH_EVENT_RETENTION_DAYS`、`DSH_EVENT_ARCHIVE_BEFORE_CLEAN`、`DSH_EVENT_ARCHIVE_DIR`、`DSH_PLUGIN_REQUIRE_SIGNATURE`、`DSH_PLUGIN_VERIFY_KEYS`、`DSH_PLUGIN_ENFORCE_PERMISSIONS`、`DSH_PLUGIN_HOST_INSTANCES`、`DSH_PLUGIN_CONTAINER_MODE`、`DSH_MODELS_FILE`；连接器新增 `DSH_CONNECTOR_TOKEN_KEY`、`DSH_FEISHU_APP_ID/APP_SECRET`、`DSH_WECOM_CORP_ID/CORP_SECRET`、`DSH_DINGTALK_APP_KEY/APP_SECRET`、`DSH_NOTION_CLIENT_ID/CLIENT_SECRET`、`DSH_LINEAR_CLIENT_ID/CLIENT_SECRET` 与各渠道端点/回调覆盖变量
   - **契约冻结**：`CONTRACT_VERSION`、`contracts/VERSION`、`fixtures/index.json` 与 OpenAPI `info.version` 统一为 `1.0.0`
 - **更新与修复（P17 收口）**：
   - 桌面流会话身份改为 `sessionId = agentId`，同 `agentId` 多轮复用同一会话（修复此前每轮新建会话、历史无法续接）
@@ -33,15 +34,26 @@
   - 与 dsh-java 完成端点联调（mock 模型 + 双服务对照），差异项按各自设计保留并记录于发布说明
 - **质量**：
   - `cargo fmt --all --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings` 通过
-  - `cargo test --workspace --all-features` 306 passed
-  - 契约校验 70 schema / 159 refs / 32 fixtures / 0 warnings；`generate-openapi.mjs --check` 无差异
+  - `cargo test --workspace --all-features` 326 passed
+  - 契约校验 76 schema / 180 refs / 35 fixtures / 0 warnings；`generate-openapi.mjs --check` 无差异
   - `sidecar-smoke`：spawn → ready → 鉴权 401/200 → SIGTERM → exit 0
+- **依赖**：`dsh-infra` 新增 `aes-gcm 0.10` 与 `base64 0.22`（连接器令牌 AEAD 加密与编码）；这是 0.2.3「不新增第三方依赖」的唯一例外，已登记于 `docs/0.2.3/design.md` §3.8。
 - **破坏性变更**：
   - `GET /api/harness/plugins` 响应由 0.2.2 的 `{plugins,hostAvailable}` 对象改为桌面数组信封
   - 桌面流 `sessionId` 固定等于 `agentId`（此前每轮新建会话）
   - `AppState` 新增 `auth`/`cors_origins`/`compat_strict`/`workspace_root`/`policy` 等字段
   - 产品版本号提升为 `0.2.3`
-- **已知限制**：DeepSeek 仍未真实联调（FakeModel 为默认）；T2 高级域仅降级空态；插件签名为共享密钥 HMAC，容器隔离仅交付 `process`；桌面审批/提问 UI 与 Managed（Java/Rust）拉起已在 `dsh-desktop` 0.2.3 同版本合入并通过 GUI 冒烟，多租户 UI 仍为后续版本。
+- **已知限制**：DeepSeek 单渠道已完成真实端到端联调（模型发现、桌面契约流式对话、重启后配置保留），其他真实上游未逐一联调，默认仍为 FakeModel；T2 高级域仅降级空态；插件签名为共享密钥 HMAC，容器隔离仅交付 `process`；桌面审批/提问 UI 与 Managed（Java/Rust）拉起已在 `dsh-desktop` 0.2.3 同版本合入并通过 GUI 冒烟，多租户 UI 仍为后续版本。
+
+  **参考源 alpha.4 增量（2026-12-11）**
+  - `ToolDescriptor` 新增可选 `environmentMode`（`bound`/`explicit`/`independent`，缺省 equivalent independent），对齐 dsh-java `ToolEnvironmentSupport`；内置 `read_file`=bound，`clock`/`echo`/`ask_user_question`=independent；插件工具默认缺失；纯元数据，注册/调用/审批行为零变化
+  - 契约 `contracts/v1/common/tool.schema.json` 与 `enums.schema.json` 增加可选属性与枚举；`CONTRACT_VERSION` 保持 1.0.0，旧载荷与回放不受影响
+  - fork inclusive seq / compaction handoff / session-store 原型名防护三项经判定不适用本仓形态，未移植；设计判定见 `docs/0.2.3/design.md` §十六
+
+  **实现收口与文档归档（2026-12-12）**
+  - 与 dsh-java 0.2.3 收口节奏对齐：确认 alpha.4 采纳项（工具 `environmentMode` 元数据）已落地并保持零行为变化；三项不适用判定维持，不新增无对应组件的功能、依赖或数据库表
+  - 全量回归通过：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`（307 passed / 0 failed）、契约 `validate.mjs`（70 schema / 159 refs / 32 fixtures / 0 warnings）、`generate-openapi.mjs --check` 无差异
+  - 文档口径统一：`llms.txt` 契约统计由 65/149/28 修正为 70/159/32 并补充 `environmentMode`；产品版本 `0.2.3`、契约版本 `1.0.0` 均不变
 
 ## 版本号：0.2.2
 - 更新日期：2026-11-29

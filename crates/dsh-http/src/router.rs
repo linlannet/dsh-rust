@@ -13,7 +13,10 @@ use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, delete, get, patch, post};
 use axum::{Json, Router};
-use dsh_case::{AgentService, CollectSink, EventSink, ModelRuntime, RunRequest, ToolPolicyRuntime};
+use dsh_case::{
+    AgentService, CollectSink, ConnectorAccounts, EventSink, ModelRuntime, RunRequest,
+    ToolPolicyRuntime,
+};
 use dsh_domain::{ModelDiscovery, RunEvent};
 use dsh_plugin_host::{InstallRequest, PluginHostService, RuntimeType};
 use dsh_types::{AgentId, ContentBlock, PluginId, PluginStatus, RunId, ToolPolicy};
@@ -63,6 +66,8 @@ pub struct AppState {
     pub models: Option<Arc<ModelRuntime>>,
     /// 上游模型发现；与 `models` 一并注入。
     pub discovery: Option<Arc<dyn ModelDiscovery>>,
+    /// 连接器账号用例；`None` 表示未装配连接器，端点返回 `A0503`。
+    pub connectors: Option<Arc<ConnectorAccounts>>,
 }
 
 impl AppState {
@@ -83,6 +88,7 @@ impl AppState {
             policy: None,
             models: None,
             discovery: None,
+            connectors: None,
         }
     }
 
@@ -147,6 +153,12 @@ impl AppState {
     ) -> Self {
         self.models = Some(models);
         self.discovery = Some(discovery);
+        self
+    }
+
+    /// 注入连接器账号用例。
+    pub fn with_connectors(mut self, connectors: Arc<ConnectorAccounts>) -> Self {
+        self.connectors = Some(connectors);
         self
     }
 
@@ -276,6 +288,34 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             crate::routes::PLUGIN_ANALYZE_MAVEN,
             post(compat::plugin::analyze),
+        )
+        .route(
+            crate::routes::CONNECTOR_ASSESSMENTS,
+            get(compat::connector::assessments),
+        )
+        .route(
+            crate::routes::CONNECTOR_ACCOUNTS,
+            get(compat::connector::accounts),
+        )
+        .route(
+            crate::routes::CONNECTOR_ACCOUNT,
+            get(compat::connector::account),
+        )
+        .route(
+            crate::routes::CONNECTOR_CONNECT,
+            post(compat::connector::connect),
+        )
+        .route(
+            crate::routes::CONNECTOR_OAUTH_CALLBACK,
+            get(compat::connector::oauth_callback),
+        )
+        .route(
+            crate::routes::CONNECTOR_DISCONNECT,
+            post(compat::connector::disconnect),
+        )
+        .route(
+            crate::routes::CONNECTOR_REFRESH,
+            post(compat::connector::refresh),
         )
         .route(crate::routes::HARNESS_FALLBACK, any(compat_degraded))
         .with_state(state)

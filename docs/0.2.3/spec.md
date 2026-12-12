@@ -71,10 +71,11 @@ RunEvent ──► 模型发起 question ──► SSE question ──► 桌面
 - 审批/提问运行时面：`/api/harness/approvals/runtime/pending`、`/api/harness/questions/runtime/pending`、`/api/harness/approvals/{id}/approve|reject`、`/api/harness/questions/{id}/answer`。
 - 工作区与模型设置：`/api/agent/workspaces` CRUD（白名单内）、`/api/harness/settings/models*` 读写。
 - 审批与权限矩阵：Hook 从静态决策升级为动态审批，工具策略可配置，运行期可挂起/恢复。
+- 连接器账号：`/api/harness/connectors/**` 评估目录、账号状态、连接/回调/刷新/断开；5 个渠道 Provider（飞书/企业微信/钉钉服务端取号，Notion/Linear OAuth2），令牌 AES-256-GCM 密文缓存，与 dsh-java 0.2.3 `dsh-connector-providers` 行为对齐。
 
 ### T2：桌面高级域，本版以空态 + 降级头响应（不报错、不白屏）
 
-数字人、设备配对、连接器、A2A、协作、频道、bot 等——桌面调用时返回空 `data` + `X-DSH-Degraded: 1`，`DSH_COMPAT_STRICT=1` 时 404。
+数字人、设备配对、A2A、协作、频道、bot 等——桌面调用时返回空 `data` + `X-DSH-Degraded: 1`，`DSH_COMPAT_STRICT=1` 时 404。连接器已移出该面（T1 真实实现）。
 
 ### T3：本版新增的生产能力（不依赖桌面，但补齐服务可用性）
 
@@ -99,7 +100,7 @@ RunEvent ──► 模型发起 question ──► SSE question ──► 桌面
 7. CORS：手写中间件（不引 tower-http），默认 origin `tauri://localhost,http://tauri.localhost,http://localhost:1420`。
 8. 托管契约（sidecar）：`--version`/`--help`、`--bind`/`--api-key`/`--data-dir` 覆盖、绑定后 stdout 单行 ready 信号、捕获 SIGTERM 优雅退出、退出码规范化。
 9. **契约冻结**：本版所有新增契约（桌面兼容 schema、审批/提问 schema、插件事件扩展）录制并通过 `validate.mjs` + 回放后，`CONTRACT_VERSION` 升为 `1.0.0`；升版前不得发版。
-10. 鉴权：`DSH_API_KEY` 配置后校验 `X-API-Key` 与 `Authorization: Bearer`，豁免 `GET /health` 与 `GET /api/harness/config/effective`；未配置时行为与 0.2.2 一致。
+10. 鉴权：`DSH_API_KEY` 配置后校验 `X-API-Key` 与 `Authorization: Bearer`，豁免 `GET /health`、`GET /api/harness/config/effective` 与 `GET /api/harness/connectors/accounts/{id}/oauth/callback`；未配置时行为与 0.2.2 一致。
 
 ## 五、非目标
 
@@ -107,11 +108,11 @@ RunEvent ──► 模型发起 question ──► SSE question ──► 桌面
 
 本版明确**不做**（超出当前已知范围，留待未来按需新增）：
 
-1. 数字人、设备配对、连接器、A2A 等桌面高级域的**真实实现**——只做空态降级面（T2）。
+1. 数字人、设备配对、A2A 等桌面高级域的**真实实现**——只做空态降级面（T2）；连接器已在 0.2.3 交付真实实现（见 T1 连接器账号）。
 2. 全新未枚举的能力面（"对齐参考源"中尚未具体化的项）——作为持续对齐跟踪，不在本版冻结范围。
 3. 插件市场、远程分发、ClassLoader 沙箱（沿用 0.2.2 边界声明：宿主隔离不是安全边界，本版补的是 rust 侧的签名/路径/权限声明，不替代 JVM 沙箱）。
 4. 跨机共享存储——SQLite 仍为单进程单文件；多租户是同库行级隔离，不是分布式。
-5. 不引入第三方依赖（envelope/CORS/CLI 手写，复用 axum/tokio/rusqlite；新能力优先在现有分层内实现）。
+5. 不引入第三方依赖（envelope/CORS/CLI 手写，复用 axum/tokio/rusqlite；新能力优先在现有分层内实现）。**例外**：连接器令牌加密使用 `aes-gcm` + `base64`（AEAD 不宜手写），仅进入 `dsh-infra`，见 `design.md` §3.8。
 
 ## 六、验收标准
 
@@ -140,6 +141,7 @@ RunEvent ──► 模型发起 question ──► SSE question ──► 桌面
 | A21 | 宿主多实例/热重载 | 多实例按插件隔离正常；单插件热重载不影响其它在途调用 |
 | A22 | 插件事件流 | 插件生命周期/调用事件进入 session_event 与 SSE；契约回放通过 |
 | A23 | 契约冻结 | 新增契约全部录制通过；`CONTRACT_VERSION = "1.0.0"`；`/health` 与 `config/effective` 同步 |
+| A24 | 连接器账号 | 桌面「扩展 → 连接器」在 Rust 运行时返回 7 条评估与非空账号列表；服务端取号类连接后 `CONNECTED`，OAuth 类回调换令牌成功且响应不含令牌；未知 `connectorId` 返回 `A0400`，未装配返回 `A0503` |
 
 ### 6.1 A13 审批与权限矩阵验收细则（P7）
 
@@ -183,3 +185,25 @@ sidecar 与桌面兼容面的 rust 侧契约在本仓库交付；桌面侧需在
 | 多租户同库隔离漏数据 | 安全/合规问题 | 行级 `tenant_id` 强制过滤 + 集成测试断言跨租户不可见；存储后端 trait 统一拦截 |
 | 审批挂起导致 run 卡死 | 用户体验 | 挂起有超时与默认策略；SSE 心跳保活；桌面可显式拒绝 |
 | 插件事件扩展改变 SSE 契约 | 原生客户端解析失败 | 扩展事件走新增事件名，原生 `sse::encode` 不变；客户端按事件名白名单忽略未知 |
+
+## 九、参考源 alpha.4 同步（2026-12-11）
+
+### 9.1 Business Rules
+
+1. 上游 `dsh-v0.2.3-alpha.4` 的四项中，本仓只采纳工具执行环境声明；fork、compaction handoff、session-store 原型名防护均判定为不适用（见 design §16.1），不新增无对应组件的功能。
+2. `ToolDescriptor` 的 `environmentMode` 为可选元数据：缺省等价于 `independent`；`bound` 表示触本机文件/进程/桌面，`explicit` 为保留位。
+3. 声明只用于跨进程工具目录的一致性表达；ToolRegistry 注册、调用、审批与 SSE 事件行为不得变化。
+4. 契约仅新增可选字段与枚举定义，不得修改既有必填字段、事件名或 `CONTRACT_VERSION`。
+
+### 9.2 Acceptance Criteria
+
+1. [旧载荷] 不含 `environmentMode` 的工具描述反序列化成功，序列化时不输出该字段。
+2. [显式声明] `read_file` 声明为 `bound`，`ask_user_question`/`echo`/`clock` 声明为 `independent`；契约 JSON 输出小写枚举值。
+3. [契约] `contracts/v1/common/tool.schema.json` 与 `enums.schema.json` 校验通过，OpenAPI 生成无差异，回放用例全绿。
+4. [回归] `cargo test --workspace --all-features` 与 clippy/fmt 门禁通过。
+
+### 9.3 实现收口（2026-12-12）
+
+1. 9.1/9.2 全部满足并保持零行为变化；三项不适用判定（fork inclusive seq / compaction handoff / session-store 原型名防护）维持，不新增无对应组件的能力。
+2. 全量门禁复核通过：307 tests / 0 failed、契约 70 schema / 159 refs / 32 fixtures / 0 warnings、openapi `--check` 无差异。
+3. 产品版本 `0.2.3`、契约版本 `1.0.0` 不变；本次为收口与文档口径统一，无新增 schema 字段或端点。

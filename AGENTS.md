@@ -9,11 +9,11 @@ Rust 2024 (1.85+) **Agent Harness**: contract-first Cargo workspace with runnabl
 - `crates/dsh-case` — `AgentService` (ReAct + event log), `ToolRegistry`, `RunRegistry`, `EventSink`, blocking bridge
 - `crates/dsh-http` — Axum routes, DTOs, error mapping, SSE encoding (byte budget), `/api/harness` desktop compat (envelope, CORS, auth, approvals/questions, workspaces, settings, audit), `serve`
 - `crates/dsh-plugin-host` — host process/stdio JSON-RPC, plugin lifecycle/security/instance pool, plugin tools, `ToolHook` bridge, prompt set, hot reload, backoff supervisor; depends on `dsh-domain` + `dsh-types` only
-- `crates/dsh-infra` — FakeModel, OpenAI-compatible model adapter + model config store, tools, file sandbox, pluggable storage backends (sqlite/memory), event maintenance
+- `crates/dsh-infra` — FakeModel, OpenAI-compatible model adapter + model config store, tools, file sandbox, pluggable storage backends (sqlite/memory), event maintenance, connector providers (Feishu/WeCom/DingTalk/Notion/Linear) and the AES-256-GCM token cache
 - `apps/dsh-runtime` — config, wiring, startup logging, graceful shutdown
 - `contracts/` — `v1` schemas/openapi, fixtures, policy and tooling (single source of truth)
 
-Dependency direction: `http -> case -> domain -> types`; `infra -> domain`; `plugin-host -> domain` only. `dsh-domain` must not depend on axum/tokio/rusqlite; `dsh-types` must not depend on other workspace crates; `rusqlite` stays inside `dsh-infra`; `plugin-host` must never depend on `case`/`http`.
+Dependency direction: `http -> case -> domain -> types`; `infra -> domain`; `plugin-host -> domain` only. `dsh-domain` must not depend on axum/tokio/rusqlite; `dsh-types` must not depend on other workspace crates; `rusqlite` stays inside `dsh-infra`; `plugin-host` must never depend on `case`/`http`. `aes-gcm`/`base64` are the only third-party additions (`dsh-infra` only) and exist solely for connector token encryption.
 
 ## Build & Test
 - Build: `cargo build --workspace`
@@ -38,6 +38,7 @@ Dependency direction: `http -> case -> domain -> types`; `infra -> domain`; `plu
   - `approval`, `question`, `plugin_lifecycle`, `plugin_tool_call` are desktop-profile events; never emit them on the native stream
   - Unmatched `/api/harness/*` returns an empty payload plus `X-DSH-Degraded: 1`; `DSH_COMPAT_STRICT=1` makes it 404
   - CORS is hand-written and must allow `GET/POST/PUT/PATCH/DELETE/OPTIONS` (desktop workspace rename uses PATCH)
+  - Connector endpoints (`/api/harness/connectors/**`) are a real surface: state machine in `dsh-domain::connector`, providers in `dsh-infra::connector`; never return or log tokens, and keep the OAuth callback in the auth-exempt allowlist
 - Authentication and tenant conventions:
   - `DSH_API_KEY` unset means authentication is off (0.2.2 behavior); when set, accept `X-API-Key` and `Authorization: Bearer`
   - Unauthenticated allowlist is exactly `GET /health` and `GET /api/harness/config/effective`

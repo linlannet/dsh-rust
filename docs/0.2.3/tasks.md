@@ -1,10 +1,10 @@
 # DeepSeek Harness Rust v0.2.3 任务清单：桌面接入 + 能力补全
 
-> 依赖：0.2.2 ｜ 覆盖：`spec.md` §2–§8（验收 A1–A23）｜ 状态：P1–P18 已完成（三仓协同收口）
+> 依赖：0.2.2 ｜ 覆盖：`spec.md` §2–§8（验收 A1–A24）｜ 状态：P1–P19 已完成（三仓协同收口 + 连接器同步）
 >
 > **范围声明**：本版吸收原 0.2.4 与「后续」的全部已知范围——审批矩阵、人工介入、完整鉴权、多租户、事件治理、可插拔存储、插件安全、宿主多实例/热重载、会话导出审计、插件事件流扩展、契约冻结 1.0.0。不再保留独立的 0.2.4 / 后续版本。
 >
-> **范围边界（强制）**：不改桌面端的**兼容面**（HTTP/SSE/DTO 形态）；Managed sidecar 拉起/终止逻辑、审批/提问 UI 消费端在 `dsh-desktop` 仓库 0.2.3 协同（见 `spec.md` §7，不由本仓库提交）。不新增第三方依赖（CLI 手写 `std::env::args()`，envelope/CORS 手写）；`contracts/v1` 既有 schema/字段不得修改，兼容面与扩展全部以**新增**实现；分层不变 `http → case → domain → types`。
+> **范围边界（强制）**：不改桌面端的**兼容面**（HTTP/SSE/DTO 形态）；Managed sidecar 拉起/终止逻辑、审批/提问 UI 消费端在 `dsh-desktop` 仓库 0.2.3 协同（见 `spec.md` §7，不由本仓库提交）。不新增第三方依赖（CLI 手写 `std::env::args()`，envelope/CORS 手写）；**唯一例外**为 P19 连接器令牌加密的 `aes-gcm` + `base64`（仅 `dsh-infra`，见 `design.md` §3.8）；`contracts/v1` 既有 schema/字段不得修改，兼容面与扩展全部以**新增**实现；分层不变 `http → case → domain → types`。
 
 ## 阶段总览
 
@@ -83,7 +83,7 @@
 - [x] 插件动作映射：`activate`/`enable`→`activate`、`disable`→`deactivate`、`uninstall`/`analyze-*`→`A0400`+中文提示；验收：状态变更生效
 - [x] `/api/harness/approvals/runtime/pending`、`/api/harness/questions/runtime/pending` → `[]`（P7/P8 实现真实逻辑）；验收：桌面轮询无错误
 - [x] T1：`/api/agent/workspaces` CRUD（白名单内）、`/api/harness/settings/models*` 设置面（P5 交付只读，P18 已升级为运行时读写）；验收：桌面设置页不白屏
-- [x] T2 兜底覆盖：bots/digital-humans/devices/connectors/channels/collaboration → 空态 + `X-DSH-Degraded`；验收：逐路径集成测试
+- [x] T2 兜底覆盖：bots/digital-humans/devices/channels/collaboration → 空态 + `X-DSH-Degraded`；验收：逐路径集成测试（连接器已于 P19 真实实现并移出该面）
 
 ## P6 Sidecar 托管契约
 
@@ -219,7 +219,7 @@
 - [x] HTTP：`GET/POST /settings/models`、`POST /active`、`POST /discover`、`DELETE /{channelCode}`、`GET /runtime/models`
 - [x] 装配：`DSH_MODELS_FILE`（默认数据库同目录 `models.json`）、首启种子渠道、同一个 `Arc<ModelRuntime>` 注入 `AgentService` 与 `AppState`
 - [x] 文档：README/发布说明/开发说明/AGENTS 更新「启动环境仅决定种子渠道」与热切换语义
-- [x] 验收：`cargo test --workspace --all-features` 306 passed；契约 70 schema / 159 refs / 32 fixtures
+- [x] 验收：`cargo test --workspace --all-features` 307 passed（含 alpha.4 增量）；契约 70 schema / 159 refs / 32 fixtures
 
 ---
 
@@ -229,7 +229,7 @@
 | --- | --- | --- |
 | 1 | `cargo fmt --all --check` | 通过 |
 | 2 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | 通过 |
-| 3 | `cargo test --workspace --all-features` | 全绿，306 passed（0.2.3 收口） |
+| 3 | `cargo test --workspace --all-features` | 全绿，307 passed（0.2.3 收口 + alpha.4 增量） |
 | 4 | `node contracts/tools/validate.mjs` | 0 警告 |
 | 5 | `node contracts/tools/generate-openapi.mjs --check` | 无差异 |
 | 6 | 原生契约不回退 | 0.2.1/0.2.2 契约用例全绿 |
@@ -261,3 +261,41 @@ P1–P15 全绿 ─► P16（契约冻结 1.0.0）─► P17（文档/回归/发
 ```
 
 P4 依赖 P2 的信封与错误码；P5 的鉴权项与 P2 共享中间件；P9/P10 为横切关注点建议在 P2 后尽早插入；P7/P8 共享挂起/恢复机制；P11–P15 相对独立；P16 必须等 P1–P15 全绿后收口；P17 最后执行。
+
+---
+
+## 10. 参考源 alpha.4 增量（迭代四，2026-12-11）
+
+> 基线：参考工程 `deepseek-harness` 已同步至 `dsh-v0.2.3-alpha.4`（`da0d984253`）。设计判定见 `design.md` §十六，验收口径见 `spec.md` §九。
+
+- [x] 适用性判定：fork/compaction/session-store 原型防护三项在本仓无对应组件，判定不移植；只采纳工具 `environmentMode` 元数据
+- [x] `dsh-types` 新增 `ToolEnvironmentMode`（bound/explicit/independent）与 `ToolDescriptor.environment_mode` 可选字段；`new()` 默认缺失、`with_environment_mode()` 显式声明
+- [x] 内置工具声明：`read_file` = bound；`ask_user_question`/`echo`/`clock` = independent；注册表注册与调用行为零变化
+- [x] 契约 `contracts/v1/common/tool.schema.json` 与 `enums.schema.json` 补可选属性与枚举；`CONTRACT_VERSION` 保持 1.0.0
+- [x] 单测：默认缺失、显式声明、小写序列化、未知值默认分支
+- [x] 门禁通过：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`（307 passed / 0 failed）、`node contracts/tools/validate.mjs`（0 警告）、`node contracts/tools/generate-openapi.mjs --check`（无差异）
+
+## 11. 实现收口与文档核对（迭代四收口，2026-12-12）
+
+> 与 dsh-java 0.2.3 同日「实现收口与设计文件归档」对齐；本仓无设计文件归档项，收口聚焦复核与口径统一。
+
+- [x] 复核 alpha.4 唯一采纳项（`environmentMode` 元数据）零行为变化；三项不适用判定维持。
+- [x] 全量门禁复核：307 tests / 0 failed、clippy `-D warnings`、fmt、契约 validate 0 警告、openapi `--check` 无差异。
+- [x] 文档口径统一：`CHANGELOG.md` DeepSeek 单渠道联调结论、`llms.txt` 契约统计 70/159/32 与 `environmentMode` 说明、中英发布说明与开发说明收口记录。
+- [x] 版本不变：`0.2.3` / 契约 `1.0.0`；未新增第三方依赖或数据库表。
+
+## P19 连接器账号（同步 dsh-java 0.2.3 `plugins/dsh-connector-providers`）
+
+> 设计见 `design.md` §3.8。目标：Rust sidecar 提供与 Java 插件等价的连接器账号能力，桌面「扩展 → 连接器」在 `DSH_AGENT_RUNTIME=rust` 下不再空白。
+
+- [x] 契约：新增 `connector-diagnostic` / `connector-account-status` / `connector-assessment` 与三个响应信封 schema，fixtures `017-connector-assessments`、`018-connector-accounts`、`019-connector-connect`；验收：`validate.mjs` 0 警告、`generate-openapi.mjs --check` 无差异
+- [x] `dsh-types::connector`：`ConnectorAccountState/Status/Diagnostic/Assessment`，`connected` 冗余字段与 `expiresAt` 格式化；验收：序列化为 camelCase + `SCREAMING_SNAKE_CASE` 状态
+- [x] `dsh-domain::connector`：`ConnectorAccountPort`、`ConnectorTokenGrant`（Debug 脱敏）、`ConnectorTokenCache` 端口、注册表（`[a-z0-9][a-z0-9._-]*` 校验、重复拒绝）、`ConnectorAccountService` 状态机（一次性 state TTL 600s、恒定时间比较、被动刷新、本地优先登出）；验收：单测覆盖过期刷新/state 不匹配/登出清理
+- [x] `dsh-case::connector`：7 条评估目录 + 用例出口；验收：`assessments` 顺序与 Java `ConnectorAssessmentCatalog` 一致
+- [x] `dsh-infra::connector`：`AesGcmTokenCache`（AES-256-GCM、AAD 绑定 connectorId、密文 Base64URL）与 5 个 Provider（飞书/企业微信/钉钉服务端取号，Notion/Linear OAuth2 授权码）；验收：密文往返、串 id 读取失败、Debug 不含明文
+- [x] `dsh-http`：7 条 `/api/harness/connectors/**` 路由，未装配返回 `A0503`，未知 `connectorId` 返回 `A0400`；验收：集成测试覆盖服务端取号与 OAuth 三步流程
+- [x] 鉴权：OAuth 回调加入免鉴权白名单（浏览器直达），其余连接器端点仍受 `DSH_API_KEY` 保护；验收：`oauth_callback_is_exempt_from_api_key`
+- [x] 降级面收口：`connectors` 从 T2 兜底测试清单移除；`X-DSH-Degraded` 仅覆盖 bots/digital-humans/devices/channels/collaboration
+- [x] 配置：`DSH_CONNECTOR_TOKEN_KEY` 与 5 个渠道凭据/端点环境变量；飞书/企业微信/钉钉始终注册，Notion/Linear 仅在有客户端凭据时注册；验收：启动日志 `connectors` 与 `connector_token_key_set`
+- [x] 依赖例外登记：`aes-gcm 0.10` + `base64 0.22` 仅进入 `dsh-infra`，已写入 `design.md` §3.8 与 `spec.md` 非目标第 5 条
+- [x] 门禁：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features` 全绿，契约 validate/openapi 无差异

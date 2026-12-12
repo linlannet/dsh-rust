@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dsh.v1.http.desktop.connector-account-status",
+  "title": "DesktopConnectorAccountStatus",
+  "description": "GET /api/harness/connectors/accounts 列表项；字段对齐 dsh-desktop/src/types.ts 的 ConnectorAccountStatus，且不含任何令牌。",
+  "type": "object",
+  "required": ["connectorId", "state", "connected", "updatedAt"],
+  "properties": {
+    "connectorId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+    "state": {
+      "type": "string",
+      "enum": ["DISCONNECTED", "AUTHORIZATION_REQUIRED", "CONNECTED", "EXPIRED", "ERROR"]
+    },
+    "connected": { "type": "boolean" },
+    "authorizationUrl": { "type": ["string", "null"] },
+    "expiresAt": { "type": ["string", "null"], "format": "date-time" },
+    "updatedAt": { "type": "string", "format": "date-time" },
+    "diagnostic": {
+      "anyOf": [{ "$ref": "connector-diagnostic.schema.json" }, { "type": "null" }]
+    }
+  },
+  "additionalProperties": false
+}
