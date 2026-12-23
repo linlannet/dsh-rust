@@ -11,6 +11,13 @@ pub const MAX_SEGMENT_BYTES: usize = 32 * 1024;
 /// 合并后总提示词最大字节数（128 KiB）。
 pub const MAX_TOTAL_BYTES: usize = 128 * 1024;
 
+/// 进度更新段落名称，对齐上游 dsh-progress-updates（`behavior:progress-updates`）。
+pub const PROGRESS_UPDATES_SECTION: &str = "behavior:progress-updates";
+/// 进度更新段落排序键：位于人设（order 0）之后。
+pub const PROGRESS_UPDATES_ORDER: i64 = 1;
+/// 进度更新模型指引固定文本。
+pub const PROGRESS_UPDATES_TEXT: &str = "Send the user a 1–2 sentence update before starting and at natural checkpoints so they can follow along. Say what you just found or finished, and what you're doing next.";
+
 /// 返回 `text` 中不超过 `max` 的最大字符边界。
 ///
 /// MSRV 1.85 尚无 `str::floor_char_boundary`（稳定于 1.91），
@@ -56,6 +63,26 @@ impl PromptSet {
     /// 新建空集合。
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 新建集合并注册内置段落（`behavior:progress-updates`，宿主全局、order 1）。
+    pub fn with_builtin_defaults() -> Self {
+        let set = Self::new();
+        set.register(
+            None,
+            PROGRESS_UPDATES_SECTION.to_owned(),
+            PROGRESS_UPDATES_ORDER,
+            PROGRESS_UPDATES_TEXT.to_owned(),
+        );
+        set
+    }
+
+    /// 移除指定名称的段落（含内置与插件段落），返回移除数量。
+    pub fn remove_section(&self, name: &str) -> usize {
+        let mut segments = self.segments.lock().expect("segments");
+        let before = segments.len();
+        segments.retain(|segment| segment.name != name);
+        before - segments.len()
     }
 
     /// 注册一段提示词；超长则按字符边界截断并记 warn。
@@ -153,6 +180,26 @@ mod tests {
         let set = PromptSet::new();
         assert!(set.merge().is_none());
         assert!(set.system_prompt().is_none());
+    }
+
+    #[test]
+    fn builtin_defaults_include_progress_updates_after_persona() {
+        let set = PromptSet::with_builtin_defaults();
+        set.register(Some(id()), "deployment:persona".into(), 0, "PERSONA".into());
+        let merged = set.merge().expect("merged");
+        let persona_pos = merged.find("PERSONA").expect("persona");
+        let updates_pos = merged
+            .find(PROGRESS_UPDATES_TEXT)
+            .expect("progress updates");
+        assert!(updates_pos > persona_pos);
+    }
+
+    #[test]
+    fn remove_section_drops_builtin_prompt() {
+        let set = PromptSet::with_builtin_defaults();
+        assert_eq!(set.remove_section(PROGRESS_UPDATES_SECTION), 1);
+        assert!(set.merge().is_none());
+        assert_eq!(set.remove_section(PROGRESS_UPDATES_SECTION), 0);
     }
 
     #[test]

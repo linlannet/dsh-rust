@@ -98,6 +98,16 @@ pub struct QuestionAnswer {
     pub custom: Option<String>,
 }
 
+/// 阻塞提问的超时观察值（对齐上游 0.3.0-rc.2 `watchTimeout`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionTimeoutView {
+    /// 剩余毫秒；已 hold 时为 `None`。
+    pub remaining_ms: Option<u64>,
+    /// 是否已永久取消本次超时。
+    pub held: bool,
+}
+
 /// 提问决策。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QuestionDecision {

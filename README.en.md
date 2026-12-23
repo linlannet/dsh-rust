@@ -8,7 +8,7 @@
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](./LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-1.85%2B-orange.svg)](#7-tech-stack)
 [![Edition](https://img.shields.io/badge/edition-2024-blue.svg)](#7-tech-stack)
-[![Version](https://img.shields.io/badge/version-0.2.3-blue.svg)](#10-roadmap)
+[![Version](https://img.shields.io/badge/version-0.3.0-blue.svg)](#10-roadmap)
 
 ---
 
@@ -16,7 +16,7 @@
 
 A **Rust implementation of DeepSeek Harness**, aiming at a Rust reproduction where **everything is a plugin**, tracking the upstream project and the Java edition over time.
 
-Version `0.2.3` completes **desktop access + capability completion** on top of the 0.2.2 plugin host: a `/api/harness/**` desktop compatibility surface and Managed sidecar contract, plus approvals and human-in-the-loop, authentication and multi-tenancy, event governance, pluggable storage, plugin security and a frozen `1.0.0` contract.
+Version `0.3.0` aligns the kernel with upstream `dsh-v0.3.0-rc.4` on top of the 0.2.3 desktop access + capability completion release: blocking question timeout semantics (`BAD_TIMEOUT` / `ASK_TIMED_OUT`, hold/watch, late-answer rejection) and the `behavior:progress-updates` progress-update prompt section; the contract stays frozen at `1.0.0` (see `docs/0.3.0/`).
 
 - **Port**: `127.0.0.1:8090` (override with `DSH_BIND_ADDR`)
 - **Contract version**: `1.0.0` (independent from the product version, see `contracts/VERSION`)
@@ -255,11 +255,11 @@ The desktop launches `dsh-runtime` as a sidecar:
 dsh-runtime --bind 127.0.0.1:0 --api-key <random key> --data-dir <appdata>
 ```
 
-- After binding, stdout prints `{"event":"ready","host":"127.0.0.1","port":<actual port>,"version":"0.2.3","contract":"1.0.0"}` as its first line; logs go to stderr.
+- After binding, stdout prints `{"event":"ready","host":"127.0.0.1","port":<actual port>,"version":"0.3.0","contract":"1.0.0"}` as its first line; logs go to stderr.
 - The desktop reads the ready line for the port and injects `X-API-Key` on subsequent requests.
 - On close, the desktop sends SIGTERM; the process exits within 10s (exit 0) and the plugin host child exits with it.
 
-> **Desktop 0.2.3 runtime selection**: External still wins; Managed launches the embedded Java JAR by default (connectors / EMIS / bots / digital humans are implemented by dsh-java). Set `DSH_AGENT_RUNTIME=rust` or `DSH_RUST_BIN` to switch to this sidecar; the desktop falls back to Rust automatically when the Java runtime / JAR is unavailable. The Rust sidecar model can be saved, activated or deleted at runtime from the desktop model page; the spawn-time `DSH_MODEL` / `DEEPSEEK_API_KEY` variables only determine the initial seed channel, and channels are persisted to `DSH_MODELS_FILE`.
+> **Desktop 0.3.0 runtime selection**: External still wins; Managed launches the embedded Java JAR by default (connectors / EMIS / bots / digital humans are implemented by dsh-java). Set `DSH_AGENT_RUNTIME=rust` or `DSH_RUST_BIN` to switch to this sidecar; the desktop falls back to Rust automatically when the Java runtime / JAR is unavailable. The Rust sidecar model can be saved, activated or deleted at runtime from the desktop model page; the spawn-time `DSH_MODEL` / `DEEPSEEK_API_KEY` variables only determine the initial seed channel, and channels are persisted to `DSH_MODELS_FILE`.
 
 ### 5.3 Authentication
 
@@ -272,7 +272,7 @@ dsh-runtime --bind 127.0.0.1:0 --api-key <random key> --data-dir <appdata>
 - T0/T1: sessions, messages, streaming, cancel, plugin page, workspaces, model settings read/write, and approval/question runtime surfaces are implemented.
 - Connector accounts: `/api/harness/connectors/**` assessments, account status, connect/callback/refresh/disconnect; Feishu/WeCom/DingTalk acquire tokens server-side, Notion/Linear use OAuth2; tokens are cached with AES-256-GCM and never returned to the desktop. The OAuth callback defaults to port **8090** on Rust and 8080 on Java — override `DSH_{NOTION,LINEAR}_REDIRECT_URI` when switching runtimes or changing `--bind`.
 - T2: digital humans, devices, A2A, collaboration, channels and bots return empty states with `X-DSH-Degraded: 1`; with `DSH_COMPAT_STRICT=1` they return 404.
-- Desktop approval/question UI and Managed (Java/Rust) launch logic ship with `dsh-desktop` 0.2.3.
+- Desktop approval/question UI and Managed (Java/Rust) launch logic ship with `dsh-desktop` 0.3.0.
 
 ---
 
@@ -328,6 +328,8 @@ Change flow: schema → fixture → `dsh-types` → `contracts/CHANGELOG.md`.
 - `docs/0.2.3/spec.md` / `design.md` / `tasks.md`: desktop access and capability completion requirements, design and tasks
 - `docs/0.2.3/release-notes-v0.2.3.md` / `release-notes-v0.2.3.en.md`: 0.2.3 release notes (P17 closure and endpoint debugging conclusions)
 - `docs/0.2.3/release-v0.2.3-development-notes.md`: verification and limitations
+- `docs/0.3.0/spec.md` / `design.md` / `tasks.md`: upstream 0.3.0-rc.4 kernel alignment requirements, design and tasks
+- `docs/0.3.0/collaboration.md`: dsh-java × dsh-rust 0.3.0 parity review (adoption matrix, behavior checks, differences, follow-ups)
 - `contracts/README.md`: contract layout and recording flow
 - `AGENTS.md` / `llms.txt`: AI entries
 
@@ -342,4 +344,5 @@ Change flow: schema → fixture → `dsh-types` → `contracts/CHANGELOG.md`.
 | 0.2.1 | Persistence and replay | Session/event storage on SQLite, restart continuation, event replay endpoint, SSE output budget |
 | 0.2.2 | Plugin host | stdio JSON-RPC host, lifecycle, tools/prompts/hooks, admin endpoints, backoff restart (delivered) |
 | 0.2.3 | Desktop integration + capability completion (consolidated release) | Desktop compatibility surface (`/api/harness` envelope, desktop SSE profile) + Managed sidecar hosting contract; also absorbs everything previously deferred to 0.2.4 / "later": approval & permission matrix, human-in-the-loop, full auth and multi-tenancy, event archival/cleanup and session export/audit, pluggable storage backend, plugin security (signing/sandbox/permission declarations), multi-instance host / hot reload, plugin event-stream extension, with the contract frozen at `1.0.0`; desktop-side launch and approval/question UI are coordinated in the `dsh-desktop` repo (delivered) |
-| Later | Unspecified new capability surfaces | All currently-known items are included in 0.2.3; only genuinely new surfaces (items from upstream/dsh-java that become concrete later) are aligned release by release |
+| 0.3.0 | Upstream 0.3.0-rc.4 kernel alignment (delivered) | Blocking question timeout semantics (`BAD_TIMEOUT`/`ASK_TIMED_OUT`, hold/watch, late-answer rejection) and the `behavior:progress-updates` prompt section; six repos unified at 0.3.0, contract stays `1.0.0` (see `docs/0.3.0/`) |
+| Later | Unspecified new capability surfaces | Only genuinely new surfaces from upstream/dsh-java that become concrete later (fork, PTC, timeout HTTP surface, etc.) are aligned release by release |

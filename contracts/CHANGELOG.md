@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 产品版本联动 0.2.3 → 0.3.0：`fixtures/http/desktop/001-config-effective/response.json` 的 `data.version` 同步为 `0.3.0`；契约版本仍为 `1.0.0`，schema/端点/字段无变更。
+
 ### Added
 
 - 新增连接器账号契约：`v1/http/desktop/connector-diagnostic.schema.json`、`connector-account-status.schema.json`、`connector-assessment.schema.json` 与 `connector-account.response.schema.json`、`connector-accounts.response.schema.json`、`connector-assessments.response.schema.json`（状态枚举 `DISCONNECTED/AUTHORIZATION_REQUIRED/CONNECTED/EXPIRED/ERROR`，不含任何令牌字段）。

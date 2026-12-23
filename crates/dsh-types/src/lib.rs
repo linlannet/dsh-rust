@@ -27,6 +27,7 @@ pub use policy::{
 };
 pub use question::{
     QuestionAnswer, QuestionDecision, QuestionItem, QuestionOption, QuestionStatus, QuestionTicket,
+    QuestionTimeoutView,
 };
 pub use session_event::{SessionEvent, event_type};
 pub use time::{format_rfc3339, now_rfc3339};

@@ -3,7 +3,7 @@
 > A contract-first Rust implementation of DeepSeek Harness.
 > Layered Cargo workspace with runnable HTTP/SSE, a minimal ReAct loop and built-in tools.
 
-Key capabilities (v0.2.3):
+Key capabilities (v0.3.0):
 - Native HTTP: `GET /health`, `POST /api/agent/message`, `POST /api/agent/stream`, `POST /api/agent/cancel`, `GET /api/sessions/{sessionId}/events`, `GET /api/sessions/{sessionId}/export`, `GET /api/audit/sessions`
 - Desktop compatibility: `/api/harness/**` with the `{code,info,data}` envelope, config-effective, console sessions/messages, plugins, workspaces, model settings, approvals, questions, policies, API keys and plugin lifecycle
 - Dual contract routing: `POST /api/agent/stream` accepts desktop `message` (desktop SSE profile) or native `content` (native `sse::encode`); native event names/order stay frozen
@@ -20,7 +20,7 @@ Key capabilities (v0.2.3):
 - Contract freeze: `CONTRACT_VERSION = 1.0.0`; 76 schemas / 180 refs / 35 fixtures, openapi generated and CI-checked
 
 Tech stack: Rust 1.85+, edition 2024, Axum 0.8, Tokio 1, serde/serde_json, rusqlite 0.40 (bundled), tracing
-Version: 0.2.3
+Version: 0.3.0
 Contract version: 1.0.0
 Upstream: https://github.com/deepseek-ai/deepseek-harness
 Java counterpart: https://github.com/linlannet/dsh-java
@@ -96,7 +96,7 @@ Plugin-host rules:
 
 Docs:
 - README.md / README.en.md
-- docs/0.1.0/, docs/0.2.0/, docs/0.2.1/, docs/0.2.2/, docs/0.2.3/ (spec, design, tasks, release notes)
+- docs/0.1.0/, docs/0.2.0/, docs/0.2.1/, docs/0.2.2/, docs/0.2.3/, docs/0.3.0/ (spec, design, tasks, release notes)
 - contracts/README.md
 - AGENTS.md
 

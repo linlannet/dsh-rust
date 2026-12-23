@@ -20,7 +20,9 @@ use dsh_types::{
 use crate::blocking::block_on_store;
 use crate::event_sink::EventSink;
 use crate::policy::ToolPolicyRuntime;
-use crate::run_registry::{RunRegistration, RunRegistry, new_approval_id, new_question_id};
+use crate::run_registry::{
+    RunRegistration, RunRegistry, new_approval_id, new_question_id, validate_question_timeout,
+};
 
 /// 未配置策略时的提问等待超时（秒）。
 const DEFAULT_QUESTION_TIMEOUT_S: u64 = 300;
@@ -1239,6 +1241,10 @@ async fn ask_user_question(
     timeout: Duration,
     arguments: JsonValue,
 ) -> ToolOutcome {
+    let timeout_ms = match validate_question_timeout(timeout) {
+        Ok(value) => value,
+        Err(error) => return ToolOutcome::Done(Err(error)),
+    };
     let question_id = new_question_id();
     let questions = parse_questions(&arguments);
     let ticket = QuestionTicket {
@@ -1251,52 +1257,72 @@ async fn ask_user_question(
         status: QuestionStatus::Pending,
         resolved_at: None,
     };
-    let receiver = runs.suspend_question(run_id, ticket);
+    let mut receiver = runs.suspend_question_with_timeout(run_id, ticket, timeout_ms);
     sink.emit(RunEvent::QuestionAsked {
         question_id: question_id.clone(),
         run_id: run_id.clone(),
         questions,
     });
 
-    tokio::select! {
-        changed = signal.changed() => {
-            let _ = changed;
-            let _ = runs.resolve_question(
-                &question_id,
-                QuestionDecision::Skip {
-                    reason: "run cancelled".to_owned(),
-                },
-            );
-            ToolOutcome::Cancelled
-        }
-        received = tokio::time::timeout(timeout, receiver) => {
-            match received {
-                Ok(Ok(QuestionDecision::Answer(answers))) => ToolOutcome::Done(Ok(
-                    serde_json::json!({"submitted": true, "answers": answers}),
-                )),
-                Ok(Ok(QuestionDecision::Skip { reason })) => ToolOutcome::Done(Ok(
-                    serde_json::json!({"submitted": false, "skipped": true, "reason": reason}),
-                )),
-                Ok(Err(_)) => ToolOutcome::Done(Ok(serde_json::json!({
-                    "submitted": false,
-                    "skipped": true,
-                    "reason": "question channel closed",
-                }))),
-                Err(_) => {
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
+    let decision = loop {
+        if runs.question_timeout_held(&question_id) {
+            tokio::select! {
+                changed = signal.changed() => {
+                    let _ = changed;
+                    let _ = runs.resolve_question(
+                        &question_id,
+                        QuestionDecision::Skip {
+                            reason: "run cancelled".to_owned(),
+                        },
+                    );
+                    return ToolOutcome::Cancelled;
+                }
+                received = &mut receiver => break received,
+            }
+        } else {
+            tokio::select! {
+                changed = signal.changed() => {
+                    let _ = changed;
+                    let _ = runs.resolve_question(
+                        &question_id,
+                        QuestionDecision::Skip {
+                            reason: "run cancelled".to_owned(),
+                        },
+                    );
+                    return ToolOutcome::Cancelled;
+                }
+                received = &mut receiver => break received,
+                _ = tokio::time::sleep_until(deadline) => {
+                    if runs.question_timeout_held(&question_id) {
+                        continue;
+                    }
                     let _ = runs.resolve_question(
                         &question_id,
                         QuestionDecision::Skip {
                             reason: "question timed out".to_owned(),
                         },
                     );
-                    ToolOutcome::Done(Ok(serde_json::json!({
-                        "submitted": false,
-                        "skipped": true,
-                        "reason": "question timed out",
-                    })))
+                    return ToolOutcome::Done(Err(Error::new(
+                        ErrorCode::Timeout,
+                        "ASK_TIMED_OUT: user question timed out before the user answered",
+                    )));
                 }
             }
         }
+    };
+    match decision {
+        Ok(QuestionDecision::Answer(answers)) => ToolOutcome::Done(Ok(
+            serde_json::json!({"submitted": true, "answers": answers}),
+        )),
+        Ok(QuestionDecision::Skip { reason }) => ToolOutcome::Done(Ok(
+            serde_json::json!({"submitted": false, "skipped": true, "reason": reason}),
+        )),
+        Err(_) => ToolOutcome::Done(Ok(serde_json::json!({
+            "submitted": false,
+            "skipped": true,
+            "reason": "question channel closed",
+        }))),
     }
 }
 
@@ -2969,22 +2995,103 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn question_timeout_skips_and_continues() {
-        let service = question_service(Duration::from_millis(20));
-
-        let outcome = service
-            .run(
-                RunRequest::new(agent(), "go"),
-                &CollectSink::default(),
-                None,
-            )
-            .await
-            .expect("run");
+    async fn question_timeout_fails_with_ask_timed_out_and_rejects_late_answer() {
+        let service = question_service(Duration::from_millis(60));
+        let running = {
+            let service = Arc::clone(&service);
+            tokio::spawn(async move {
+                service
+                    .run(
+                        RunRequest::new(agent(), "go"),
+                        &CollectSink::default(),
+                        None,
+                    )
+                    .await
+            })
+        };
+        let question_id = wait_pending_question(&service).await;
+        assert_eq!(
+            service.runs().question_timeout_ms(&question_id),
+            Some(60),
+            "记录本次阻塞时长"
+        );
+        let outcome = running.await.expect("join").expect("run");
 
         assert_eq!(outcome.status, RunStatus::Completed);
         assert_eq!(outcome.text, "done");
-        assert_eq!(outcome.tool_calls[0].status, ToolCallStatus::Completed);
+        let record = &outcome.tool_calls[0];
+        assert_eq!(record.status, ToolCallStatus::Failed);
+        let error = record.error.as_ref().expect("timeout error");
+        assert_eq!(error.code(), ErrorCode::Timeout);
+        assert!(
+            error.message().contains("ASK_TIMED_OUT"),
+            "message: {}",
+            error.message()
+        );
         assert!(service.runs().pending_questions(None).is_empty());
+        assert!(service.runs().question_timeout(&question_id).is_none());
+        // 超时后的问题单立即终态，迟到回答被拒绝
+        let late = service
+            .runs()
+            .resolve_question(&question_id, QuestionDecision::Answer(vec![]));
+        assert_eq!(late.expect_err("late answer").code(), ErrorCode::Conflict);
+    }
+
+    #[tokio::test]
+    async fn question_hold_timeout_prevents_expiry_and_accepts_late_answer() {
+        let service = question_service(Duration::from_millis(40));
+        let running = {
+            let service = Arc::clone(&service);
+            tokio::spawn(async move {
+                service
+                    .run(
+                        RunRequest::new(agent(), "go"),
+                        &CollectSink::default(),
+                        None,
+                    )
+                    .await
+            })
+        };
+
+        let question_id = wait_pending_question(&service).await;
+        assert!(service.runs().hold_question_timeout(&question_id));
+        assert!(service.runs().question_timeout_held(&question_id));
+        let view = service
+            .runs()
+            .question_timeout(&question_id)
+            .expect("timeout view");
+        assert!(view.held);
+        assert!(view.remaining_ms.is_none());
+        assert_eq!(
+            service.runs().question_timeout_ms(&question_id),
+            Some(40),
+            "记录本次阻塞时长"
+        );
+
+        // 超过原截止时间后仍保持待回答
+        tokio::time::sleep(Duration::from_millis(90)).await;
+        assert_eq!(service.runs().pending_questions(None).len(), 1);
+        assert!(!running.is_finished());
+
+        service
+            .runs()
+            .resolve_question(
+                &question_id,
+                QuestionDecision::Answer(vec![dsh_types::QuestionAnswer {
+                    id: "q1".to_owned(),
+                    selected: vec!["是".to_owned()],
+                    custom: None,
+                }]),
+            )
+            .expect("answer after hold");
+        let outcome = running.await.expect("join").expect("run");
+
+        assert_eq!(outcome.status, RunStatus::Completed);
+        assert_eq!(outcome.tool_calls[0].status, ToolCallStatus::Completed);
+        assert!(
+            service.runs().question_timeout(&question_id).is_none(),
+            "已决问题超时状态清理"
+        );
     }
 
     #[tokio::test]

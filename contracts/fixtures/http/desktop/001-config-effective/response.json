@@ -2,7 +2,7 @@
   "code": "00000",
   "info": "ok",
   "data": {
-    "version": "0.2.3",
+    "version": "0.3.0",
     "contractVersion": "1.0.0-draft.1",
     "runtime": "dsh-rust",
     "capabilities": ["desktop_compat"]

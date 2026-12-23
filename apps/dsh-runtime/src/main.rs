@@ -123,8 +123,11 @@ async fn run(overrides: cli::Overrides) -> Result<(), String> {
     let events = parts.events;
     let maintenance = parts.maintenance;
 
+    // 内置提示词段落（behavior:progress-updates）随插件段落一同注入模型请求。
+    let prompts = Arc::new(PromptSet::with_builtin_defaults());
+
     // 插件宿主（可选）：启动失败只告警，服务继续以内置工具运行。
-    let plugins = start_plugin_host(&config, Arc::clone(&tools)).await;
+    let plugins = start_plugin_host(&config, Arc::clone(&tools), Arc::clone(&prompts)).await;
 
     // 连接器账号：注册表 + AES-256-GCM 令牌缓存（与 dsh-java 0.2.3 对齐）。
     let (connector_registry, connector_cache) =
@@ -153,15 +156,14 @@ async fn run(overrides: cli::Overrides) -> Result<(), String> {
             model_timeout: config.model_timeout,
         },
     )
-    .with_tool_policy(Arc::clone(&policy));
+    .with_tool_policy(Arc::clone(&policy))
+    .with_prompt_source(prompts);
     if let Some((host, _)) = &plugins {
-        agent = agent
-            .with_prompt_source(host.prompts())
-            .with_tool_hook(Arc::new(PluginHook::new(
-                host.client(),
-                None,
-                DEFAULT_HOOK_TIMEOUT,
-            )));
+        agent = agent.with_tool_hook(Arc::new(PluginHook::new(
+            host.client(),
+            None,
+            DEFAULT_HOOK_TIMEOUT,
+        )));
     }
     let service = Arc::new(agent);
 
@@ -382,6 +384,7 @@ async fn shutdown_signal() {
 async fn start_plugin_host(
     config: &Config,
     registry: Arc<ToolRegistry>,
+    prompts: Arc<PromptSet>,
 ) -> Option<(Arc<PluginHostService>, Arc<PluginHostSupervisor>)> {
     let program = config.plugin_host_cmd.clone()?;
     let host = HostConfig {
@@ -399,19 +402,16 @@ async fn start_plugin_host(
         container_mode: config.plugin_container_mode,
         ..Default::default()
     };
-    let service =
-        match PluginHostService::start(&host, registry, Arc::new(PromptSet::new()), plugin_config)
-            .await
-        {
-            Ok(service) => Arc::new(service),
-            Err(error) => {
-                tracing::warn!(
-                    plugin_host = "start_failed",
-                    "plugin host unavailable; plugin tools will fail as unavailable: {error}"
-                );
-                return None;
-            }
-        };
+    let service = match PluginHostService::start(&host, registry, prompts, plugin_config).await {
+        Ok(service) => Arc::new(service),
+        Err(error) => {
+            tracing::warn!(
+                plugin_host = "start_failed",
+                "plugin host unavailable; plugin tools will fail as unavailable: {error}"
+            );
+            return None;
+        }
+    };
     let supervisor = PluginHostSupervisor::new(
         Arc::clone(&service),
         host,

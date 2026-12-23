@@ -8,7 +8,7 @@
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](./LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-1.85%2B-orange.svg)](#6-技术栈)
 [![Edition](https://img.shields.io/badge/edition-2024-blue.svg)](#6-技术栈)
-[![Version](https://img.shields.io/badge/version-0.2.3-blue.svg)](#10-路线图)
+[![Version](https://img.shields.io/badge/version-0.3.0-blue.svg)](#10-路线图)
 
 ---
 
@@ -16,7 +16,7 @@
 
 基于 DeepSeek Harness 的 **Rust 版本实现**，目标是**一切皆插件**的 Rust 复刻，并持续迭代跟踪参考源与 Java 版的动态演进。
 
-当前版本 `0.2.3` 在 0.2.2 插件宿主之上完成**桌面接入 + 能力补全**：新增 `/api/harness/**` 桌面兼容面与 Managed sidecar 托管契约，并一次性交付审批与人工介入、鉴权与多租户、事件治理、可插拔存储、插件安全与契约冻结 `1.0.0`。
+当前版本 `0.3.0` 在 0.2.3 桌面接入 + 能力补全之上对齐参考源 `dsh-v0.3.0-rc.4` 内核：阻塞式提问超时语义（`BAD_TIMEOUT` / `ASK_TIMED_OUT`、hold/watch、迟到回答拒绝）与 `behavior:progress-updates` 进度更新提示段；契约版本保持冻结 `1.0.0`（详见 `docs/0.3.0/`）。
 
 - **端口**：`127.0.0.1:8090`（默认，可通过 `DSH_BIND_ADDR` 修改）
 - **契约版本**：`1.0.0`（与产品版本独立，见 `contracts/VERSION`）
@@ -278,11 +278,11 @@ DSH_AGENT_URL=http://127.0.0.1:8090
 dsh-runtime --bind 127.0.0.1:0 --api-key <随机 key> --data-dir <appdata>
 ```
 
-- 绑定成功后 stdout 首行输出 `{"event":"ready","host":"127.0.0.1","port":<实际端口>,"version":"0.2.3","contract":"1.0.0"}`，日志写 stderr。
+- 绑定成功后 stdout 首行输出 `{"event":"ready","host":"127.0.0.1","port":<实际端口>,"version":"0.3.0","contract":"1.0.0"}`，日志写 stderr。
 - 桌面读取 ready 行获取端口，并在后续请求注入 `X-API-Key`。
 - 关闭时先发 SIGTERM，进程在 10s 内退出（exit 0），插件宿主子进程随之退出。
 
-> **桌面 0.2.3 运行时选择**：External 仍优先；Managed 默认拉起内嵌 Java JAR（EMIS / Bot / 数字人等能力由 dsh-java 实现；连接器两端均已实现，Rust 侧见 §5.4），设置 `DSH_AGENT_RUNTIME=rust` 或 `DSH_RUST_BIN` 才切换到本 sidecar；Java 运行时 / JAR 缺失时桌面会自动回退 Rust。Rust sidecar 的模型可在桌面「设置 → 模型」运行时保存、激活或删除，启动环境（`DSH_MODEL` / `DEEPSEEK_API_KEY`）仅决定首个种子渠道，配置落盘 `DSH_MODELS_FILE`。
+> **桌面 0.3.0 运行时选择**：External 仍优先；Managed 默认拉起内嵌 Java JAR（EMIS / Bot / 数字人等能力由 dsh-java 实现；连接器两端均已实现，Rust 侧见 §5.4），设置 `DSH_AGENT_RUNTIME=rust` 或 `DSH_RUST_BIN` 才切换到本 sidecar；Java 运行时 / JAR 缺失时桌面会自动回退 Rust。Rust sidecar 的模型可在桌面「设置 → 模型」运行时保存、激活或删除，启动环境（`DSH_MODEL` / `DEEPSEEK_API_KEY`）仅决定首个种子渠道，配置落盘 `DSH_MODELS_FILE`。
 
 ### 5.3 鉴权
 
@@ -295,7 +295,7 @@ dsh-runtime --bind 127.0.0.1:0 --api-key <随机 key> --data-dir <appdata>
 - T0/T1：会话、消息、流式、取消、插件页、工作区、模型设置读写、审批/提问运行时面均已实现。
 - 连接器账号：`/api/harness/connectors/**` 评估目录、账号状态、连接/回调/刷新/断开；飞书/企业微信/钉钉为服务端取号，Notion/Linear 为 OAuth2；令牌 AES-256-GCM 密文缓存，响应永不包含令牌。OAuth 回调默认端口 Rust 为 **8090**、Java 为 8080，切换运行时或改 `--bind` 时须覆盖 `DSH_{NOTION,LINEAR}_REDIRECT_URI`。
 - T2：数字人、设备、A2A、协作、频道、bot 等返回空态并带 `X-DSH-Degraded: 1`；`DSH_COMPAT_STRICT=1` 时改为 404。
-- 桌面审批/提问 UI 与 Managed（Java/Rust）拉起逻辑已随 `dsh-desktop` 0.2.3 同版本交付。
+- 桌面审批/提问 UI 与 Managed（Java/Rust）拉起逻辑已随 `dsh-desktop` 0.3.0 同版本交付。
 
 ---
 
@@ -355,6 +355,8 @@ CI 见 `.github/workflows/ci.yml`，与上表命令一致。
 - `docs/0.2.3/spec.md` / `design.md` / `tasks.md`：桌面接入与能力补全需求、设计与任务
 - `docs/0.2.3/release-notes-v0.2.3.md`（英文版 `release-notes-v0.2.3.en.md`）：0.2.3 发布说明（含 P17 收口与端点联调结论）
 - `docs/0.2.3/release-v0.2.3-development-notes.md`：验证结论与已知限制
+- `docs/0.3.0/spec.md` / `design.md` / `tasks.md`：参考源 0.3.0-rc.4 内核对齐需求、设计与任务
+- `docs/0.3.0/collaboration.md`：dsh-java × dsh-rust 0.3.0 协同对账（采纳项对照、一致性核对、差异与后续待办）
 - `contracts/README.md`：契约目录与录制流程
 - `AGENTS.md` / `llms.txt`：AI 编码助手入口
 
@@ -369,4 +371,5 @@ CI 见 `.github/workflows/ci.yml`，与上表命令一致。
 | 0.2.1 | 持久化与回放 | 会话/事件落 SQLite、重启续跑、事件回放端点、SSE 输出预算 |
 | 0.2.2 | 插件宿主 | stdio JSON-RPC 宿主、生命周期、工具/提示词/Hook、管理端点、退避重启（已交付） |
 | 0.2.3 | 桌面接入 + 能力补全（综合交付） | 桌面兼容面（`/api/harness` 信封、桌面 SSE profile）+ Managed sidecar 托管契约；并吸收原 0.2.4/后续的全部已知范围：审批与权限矩阵、人工介入、完整鉴权与多租户、事件归档/清理与会话导出审计、可插拔存储后端、插件安全（签名/沙箱/权限声明）、宿主多实例/热重载、插件事件流扩展，契约冻结 `1.0.0`；桌面侧拉起与审批/提问 UI 在 `dsh-desktop` 仓库协同（已交付） |
-| 后续 | 未枚举的新能力面 | 本版已纳入所有当前已知项；仅留真正新增的能力面（参考源/dsh-java 后续具体化的项）按需逐版对齐 |
+| 0.3.0 | 参考源 0.3.0-rc.4 内核对齐（已交付） | 阻塞式提问超时语义（`BAD_TIMEOUT`/`ASK_TIMED_OUT`、hold/watch、迟到拒绝）、`behavior:progress-updates` 进度更新提示段；六仓版本统一 0.3.0，契约保持 `1.0.0`（详见 `docs/0.3.0/`） |
+| 后续 | 未枚举的新能力面 | 仅留参考源/dsh-java 后续具体化的新增能力面（fork、PTC、倒计时 HTTP 面等）按需逐版对齐 |

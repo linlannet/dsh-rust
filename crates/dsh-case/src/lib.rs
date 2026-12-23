@@ -16,5 +16,8 @@ pub use dsh_domain::ToolRegistry;
 pub use event_sink::{CollectSink, EventSink};
 pub use model::{ModelRuntime, SaveModelInput};
 pub use policy::ToolPolicyRuntime;
-pub use run_registry::{RunRegistration, RunRegistry, new_approval_id, new_run_id};
+pub use run_registry::{
+    MAX_QUESTION_TIMEOUT_MS, RunRegistration, RunRegistry, new_approval_id, new_run_id,
+    validate_question_timeout,
+};
 pub use runner::{AgentService, RunOutcome, RunRequest, RunnerConfig, ToolCallRecord};

@@ -2,6 +2,22 @@
 
 > 各版本详情见 `docs/<version>/release-v<version>-development-notes.md`；以下按 crate 与工程项记录变更。
 
+## 版本号：0.3.0
+- 更新日期：2026-12-23
+- 状态：参考源 0.3.0-rc.4 内核对齐（2 项）+ 跨仓协同对账 + 六仓版本联动已完成
+- 详情：docs/0.3.0/spec.md、docs/0.3.0/design.md、docs/0.3.0/tasks.md、docs/0.3.0/collaboration.md
+- 参考源：`dsh-v0.2.3-alpha.4`（da0d984253）→ `dsh-v0.3.0-rc.4`（9e7a095561），1193 提交 / 899 非合并提交 / 8676 文件
+- 契约版本：1.0.0（独立于产品版本，保持冻结）
+
+- **版本联动（六仓统一 0.2.3 → 0.3.0）**：
+  - workspace `Cargo.toml` / `Cargo.lock` 升至 0.3.0；`/health`、sidecar `ready` 行与 `config/effective` 运行版本随 `CARGO_PKG_VERSION` 变为 `0.3.0`；`contracts/fixtures/http/desktop/001-config-effective/response.json` 同步 `"version": "0.3.0"`（契约版本仍为 1.0.0）
+  - `AGENTS.md`、`llms.txt`、`README.md` / `README.en.md` badge 与当前版本说明、`docs/0.3.0/` 同步；同批联动 dsh-java / dsh-desktop / dsh-mobile（0.2.2 → 0.3.0）/ dsh-java-plugins / dsh-java-release
+- **阻塞式提问超时**：`dsh-types` 新增 `QuestionTimeoutView`；`dsh-case::run_registry` 新增 `MAX_QUESTION_TIMEOUT_MS`、`validate_question_timeout`（0 或超 2147483647ms → `BAD_TIMEOUT` / `invalid_request`）、`suspend_question_with_timeout`、`question_timeout`、`question_timeout_ms`、`question_timeout_held`、`hold_question_timeout`，并在 resolve / skip_all / drop 时清理超时状态；`runner::ask_user_question` 入口校验时长，等待循环支持 hold，到期以 `ErrorCode::Timeout` + 消息前缀 `ASK_TIMED_OUT:` 失败并终止问题单（迟到回答 `conflict`），取消/跳过/回答/通道关闭语义不变；模型面 Schema 不变
+- **进度更新提示段**：`dsh-plugin-host::prompts` 新增 `PROGRESS_UPDATES_SECTION`（`behavior:progress-updates`，order 1，位于人设之后）、`PROGRESS_UPDATES_TEXT`、`PromptSet::with_builtin_defaults()` 与 `remove_section(name)`；`dsh-runtime` 始终把同一 `PromptSet` 注入 `AgentService`（无插件宿主时也生效），启用插件宿主时同时交给 `PluginHostService`
+- 不适用/已满足项（fork、PTC、workflow/Ralph、chat preset、bash、fs_search、MCP、latest-reminder、pi-ai 等 13 项）与排除口径记录于 `docs/0.3.0/spec.md` §3/§4
+- **跨仓协同对账（dsh-java × dsh-rust）**：新增 `docs/0.3.0/collaboration.md`（4+2 采纳项对照、行为一致性核对、差异登记、桌面策略与后续待办）；以 0.3.0 产物完成双运行时冒烟（18091/18092），`/health` 返回 `version=0.3.0`、`questions/approvals runtime pending` 信封均为 `code=00000`、`data=[]`；既有差异（Rust 独有 `/health`、`info` ok/success、`config/effective` 体结构）未变
+- **质量**：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`（332 passed / 0 failed；首轮遇 `model::store` 临时目录并行碰撞的既有偶发失败，隔离通过且复跑全量通过）通过；未新增依赖、未改契约 schema/字段
+
 ## 版本号：0.2.3
 - 更新日期：2026-11-29，2026-12-02，2026-12-12
 - 状态：P1–P19 已完成（0.2.3 收口）
@@ -54,6 +70,7 @@
   - 与 dsh-java 0.2.3 收口节奏对齐：确认 alpha.4 采纳项（工具 `environmentMode` 元数据）已落地并保持零行为变化，fork / compaction handoff / session-store 原型名防护三项不适用判定维持；同日补齐 P19 连接器账号面（7 端点 + 5 Provider + AES-256-GCM 令牌缓存），连接器从 T2 降级面移出，与 dsh-java `dsh-connector-providers` 逐条对齐
   - 全量回归通过：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace --all-features`（326 passed / 0 failed）、契约 `validate.mjs`（76 schema / 180 refs / 35 fixtures / 0 warnings）、`generate-openapi.mjs --check` 无差异
   - 文档口径统一：`llms.txt` 契约统计由 65/149/28 修正为 76/180/35 并补充 `environmentMode`；P19 新增 `aes-gcm`/`base64` 依赖例外登记于 `design.md` §3.8 / `spec.md` 非目标第 5 条 / `AGENTS.md`；产品版本 `0.2.3`、契约版本 `1.0.0` 均不变
+
 
 ## 版本号：0.2.2
 - 更新日期：2026-11-29

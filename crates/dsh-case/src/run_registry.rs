@@ -2,11 +2,12 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use dsh_domain::RunStatus;
 use dsh_types::{
     AgentId, ApprovalDecision, ApprovalStatus, ApprovalTicket, Error, ErrorCode, QuestionDecision,
-    QuestionStatus, QuestionTicket, RunId, SessionId, TenantId, now_rfc3339,
+    QuestionStatus, QuestionTicket, QuestionTimeoutView, RunId, SessionId, TenantId, now_rfc3339,
 };
 use tokio::sync::{oneshot, watch};
 
@@ -16,6 +17,27 @@ const FINISHED_CAPACITY: usize = 1024;
 const APPROVALS_CAPACITY: usize = 1024;
 /// 已决问题单的留存上限。
 const QUESTIONS_CAPACITY: usize = 1024;
+/// 阻塞提问平台计时器上限（毫秒），与上游一致。
+pub const MAX_QUESTION_TIMEOUT_MS: u64 = 2_147_483_647;
+
+/// 阻塞提问的超时状态。
+struct QuestionTimeoutEntry {
+    deadline: Instant,
+    timeout_ms: u64,
+    held: bool,
+}
+
+/// 校验阻塞提问时长：正整数且不超过平台计时器上限，否则返回 `BAD_TIMEOUT`。
+pub fn validate_question_timeout(timeout: Duration) -> Result<u64, Error> {
+    let millis = timeout.as_millis();
+    if millis == 0 || millis > u128::from(MAX_QUESTION_TIMEOUT_MS) {
+        return Err(Error::new(
+            ErrorCode::InvalidRequest,
+            "BAD_TIMEOUT: timeout must fit a positive platform timer",
+        ));
+    }
+    Ok(millis as u64)
+}
 
 /// 挂起槽：等待人工输入的运行。
 ///
@@ -92,6 +114,8 @@ pub struct RunRegistry {
     approvals: Mutex<HashMap<String, ApprovalTicket>>,
     /// 问题单表（含已决记录）。
     questions: Mutex<HashMap<String, QuestionTicket>>,
+    /// 待回答问题的阻塞超时状态（已决或 remove 时清理）。
+    question_timeouts: Mutex<HashMap<String, QuestionTimeoutEntry>>,
 }
 
 /// 运行登记凭证，Drop 时自动清理并释放会话占用。
@@ -171,6 +195,12 @@ impl Drop for RunRegistration {
                 {
                     questions.remove(&question_id);
                 }
+                drop(questions);
+                self.registry
+                    .question_timeouts
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .remove(&question_id);
             }
             None => {}
         }
@@ -520,6 +550,84 @@ impl RunRegistry {
         receiver
     }
 
+    /// 登记带阻塞超时的问题单并挂起运行（超时到期由 runner 以 `ASK_TIMED_OUT` 失败）。
+    pub fn suspend_question_with_timeout(
+        &self,
+        run_id: &RunId,
+        ticket: QuestionTicket,
+        timeout_ms: u64,
+    ) -> oneshot::Receiver<QuestionDecision> {
+        let question_id = ticket.id.clone();
+        let receiver = self.suspend_question(run_id, ticket);
+        self.question_timeouts
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .insert(
+                question_id,
+                QuestionTimeoutEntry {
+                    deadline: Instant::now() + Duration::from_millis(timeout_ms),
+                    timeout_ms,
+                    held: false,
+                },
+            );
+        receiver
+    }
+
+    /// 观察阻塞提问的倒计时；问题不存在或已结束时返回 `None`。
+    pub fn question_timeout(&self, question_id: &str) -> Option<QuestionTimeoutView> {
+        let timeouts = self
+            .question_timeouts
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        timeouts.get(question_id).map(|entry| {
+            if entry.held {
+                QuestionTimeoutView {
+                    remaining_ms: None,
+                    held: true,
+                }
+            } else {
+                let remaining = entry.deadline.saturating_duration_since(Instant::now());
+                QuestionTimeoutView {
+                    remaining_ms: Some(u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX)),
+                    held: false,
+                }
+            }
+        })
+    }
+
+    /// 阻塞提问的配置时长（毫秒）；未知或已结束返回 `None`。
+    pub fn question_timeout_ms(&self, question_id: &str) -> Option<u64> {
+        self.question_timeouts
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(question_id)
+            .map(|entry| entry.timeout_ms)
+    }
+
+    /// 是否已永久取消本次超时。
+    pub fn question_timeout_held(&self, question_id: &str) -> bool {
+        self.question_timeouts
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(question_id)
+            .is_some_and(|entry| entry.held)
+    }
+
+    /// 永久取消指定待回答问题的超时倒计时；问题不存在或已结束返回 `false`。
+    pub fn hold_question_timeout(&self, question_id: &str) -> bool {
+        let mut timeouts = self
+            .question_timeouts
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        match timeouts.get_mut(question_id) {
+            Some(entry) => {
+                entry.held = true;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// 解决一条问题单并唤醒挂起的运行。
     ///
     /// 未知问题单返回 `not_found`，已决问题单返回 `conflict`。
@@ -563,6 +671,10 @@ impl RunRegistry {
             }
             resolved
         };
+        self.question_timeouts
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(question_id);
 
         let suspension = self
             .suspended
@@ -641,6 +753,10 @@ impl RunRegistry {
                 .questions
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
+            let mut timeouts = self
+                .question_timeouts
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
             for (question_id, _) in &questions {
                 if let Some(ticket) = tickets.get_mut(question_id) {
                     if ticket.status == QuestionStatus::Pending {
@@ -648,6 +764,7 @@ impl RunRegistry {
                         ticket.resolved_at = Some(now.clone());
                     }
                 }
+                timeouts.remove(question_id);
             }
         }
         for (_, sender) in questions {
@@ -894,6 +1011,79 @@ mod tests {
             status: QuestionStatus::Pending,
             resolved_at: None,
         }
+    }
+
+    #[test]
+    fn validate_question_timeout_enforces_platform_range() {
+        assert_eq!(
+            validate_question_timeout(Duration::from_millis(1)).expect("min"),
+            1
+        );
+        assert_eq!(
+            validate_question_timeout(Duration::from_millis(MAX_QUESTION_TIMEOUT_MS)).expect("max"),
+            MAX_QUESTION_TIMEOUT_MS
+        );
+        assert_eq!(
+            validate_question_timeout(Duration::from_millis(MAX_QUESTION_TIMEOUT_MS + 1))
+                .expect_err("too large")
+                .message(),
+            "BAD_TIMEOUT: timeout must fit a positive platform timer"
+        );
+        assert!(
+            validate_question_timeout(Duration::ZERO)
+                .expect_err("zero")
+                .message()
+                .starts_with("BAD_TIMEOUT")
+        );
+    }
+
+    #[test]
+    fn question_timeout_hold_watch_and_cleanup() {
+        let registry = RunRegistry::default();
+        let run_id = new_run_id();
+        let ticket = question_ticket(&run_id, "default");
+        let question_id = ticket.id.clone();
+        let _receiver = registry.suspend_question_with_timeout(&run_id, ticket, 5_000);
+
+        let view = registry.question_timeout(&question_id).expect("view");
+        assert!(!view.held);
+        let remaining = view.remaining_ms.expect("remaining");
+        assert!(remaining <= 5_000, "remaining: {remaining}");
+        assert_eq!(registry.question_timeout_ms(&question_id), Some(5_000));
+
+        assert!(registry.hold_question_timeout(&question_id));
+        assert!(registry.question_timeout_held(&question_id));
+        let held = registry.question_timeout(&question_id).expect("view");
+        assert!(held.held);
+        assert!(held.remaining_ms.is_none());
+
+        registry
+            .resolve_question(
+                &question_id,
+                QuestionDecision::Skip {
+                    reason: "skip".to_owned(),
+                },
+            )
+            .expect("resolve");
+        assert!(registry.question_timeout(&question_id).is_none());
+        assert!(!registry.hold_question_timeout(&question_id));
+        assert!(registry.question_timeout("missing").is_none());
+    }
+
+    #[test]
+    fn dropping_registration_clears_question_timeout() {
+        let registry = Arc::new(RunRegistry::default());
+        let agent = agent();
+        let session = session(0);
+        let (run_id, cancel, status) = registry.register(&agent, &session).expect("register");
+        let registration = registry.attach(agent, run_id.clone(), session, cancel, status);
+        let ticket = question_ticket(&run_id, "default");
+        let question_id = ticket.id.clone();
+        let _receiver = registry.suspend_question_with_timeout(&run_id, ticket, 5_000);
+
+        drop(registration);
+        assert!(registry.question_timeout(&question_id).is_none());
+        assert!(!registry.hold_question_timeout(&question_id));
     }
 
     #[test]

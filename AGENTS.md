@@ -1,7 +1,7 @@
 # AGENTS.md — dsh-rust
 
 ## Project
-Rust 2024 (1.85+) **Agent Harness**: contract-first Cargo workspace with runnable HTTP/SSE, a minimal ReAct loop (model → tool → observation), built-in tools, SQLite-backed sessions/event logs, an optional stdio JSON-RPC plugin host and a `/api/harness/**` desktop compatibility surface. Version 0.2.3; contract version 1.0.0.
+Rust 2024 (1.85+) **Agent Harness**: contract-first Cargo workspace with runnable HTTP/SSE, a minimal ReAct loop (model → tool → observation), built-in tools, SQLite-backed sessions/event logs, an optional stdio JSON-RPC plugin host and a `/api/harness/**` desktop compatibility surface. Version 0.3.0; contract version 1.0.0.
 
 ## Layout
 - `crates/dsh-types` — contract value objects, IDs, `Error`/`ErrorCode`, `SessionEvent`, timestamps
@@ -84,6 +84,6 @@ Dependency direction: `http -> case -> domain -> types`; `infra -> domain`; `plu
 
 ## Key Docs
 - `README.md`, `README.en.md`
-- `docs/0.1.0/`, `docs/0.2.0/`, `docs/0.2.1/`, `docs/0.2.2/`, `docs/0.2.3/` (spec / design / tasks / release notes)
+- `docs/0.1.0/`, `docs/0.2.0/`, `docs/0.2.1/`, `docs/0.2.2/`, `docs/0.2.3/`, `docs/0.3.0/` (spec / design / tasks / release notes)
 - `contracts/README.md`
 - `llms.txt`
